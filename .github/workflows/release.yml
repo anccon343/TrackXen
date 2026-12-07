@@ -1,8 +1,8 @@
 # Builds the Windows setup program on every push to main that changes the program, and publishes it as a
 # GitHub release (tag build-<n>) with its SHA-256 file. The installed TrackXen finds it from Settings → System
 # → Updates (engine/trackxen/core/updates.py) and installs it. The Bitfocus Companion module
-# (companion-module/) is built too and attached to the same release as a .tgz for Companion's
-# "Import module package".
+# (companion-module/) is built too (on Linux, see below) and attached to the same release as a .tgz for
+# Companion's "Import module package".
 name: release
 
 on:
@@ -19,7 +19,38 @@ concurrency:  # a newer push replaces a build still running
   cancel-in-progress: true
 
 jobs:
+  # The Companion module is built on Linux: its packer (companion-module-build) breaks Windows paths
+  # (D:\a\... became D:\x07...), so the Windows job only attaches the finished .tgz.
+  companion-module:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: companion-module
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Test and package
+        run: |
+          corepack enable
+          yarn install --immutable
+          yarn test
+          yarn package
+          version=$(node -p "require('./package.json').version")
+          mv pkg.tgz "TrackXen-Companion-$version.tgz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: companion-module
+          path: companion-module/TrackXen-Companion-*.tgz
+          if-no-files-found: error
+
   windows-setup:
+    needs: companion-module
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -91,20 +122,16 @@ jobs:
             if ($LASTEXITCODE) { exit 1 }
           }
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: companion-module
+          path: companion-out
+
       - name: Companion module
         id: module
-        working-directory: companion-module
         run: |
-          corepack enable
-          yarn install --immutable
-          yarn test
-          if ($LASTEXITCODE) { exit 1 }
-          yarn package
-          if ($LASTEXITCODE) { exit 1 }
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $tgz = Join-Path $PWD "TrackXen-Companion-$version.tgz"
-          Move-Item pkg.tgz $tgz
-          "tgz=$tgz" >> $env:GITHUB_OUTPUT
+          $tgz = Get-ChildItem companion-out\TrackXen-Companion-*.tgz | Select-Object -First 1
+          "tgz=$($tgz.FullName)" >> $env:GITHUB_OUTPUT
 
       - name: Build number into the program
         id: version
