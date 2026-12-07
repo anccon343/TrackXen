@@ -43,3 +43,6 @@ companion-module/node_modules/
 companion-module/.yarn/
 companion-module/pkg/
 companion-module/*.tgz
+
+# Stock video for the realistic simulator demo (sim_camera.py --footage)
+demo-footage/
