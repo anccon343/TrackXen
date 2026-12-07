@@ -1340,6 +1340,25 @@ Measured against a simulated camera (60 ms command delay, 40 ms position delay):
 path at 40 degrees in 8 s; arriving within 0.2 degrees; in the simulator over VISCA, A → B → A with zoom
 1500 → 6000 as set. 25 tests (`tests/test_loop.py`), the Companion tests.
 
+## 2026-12-07: loop shots C and D, picture buttons in Companion
+
+- **Loop through up to four shots:** `LoopSettings` has optional shots C and D and a route, back and forth
+  (A B C D C B A ...) or round (A B C D A ...). `LoopPlan` takes the named shots and gives their order and
+  every move; modes `loop`, `forward`, `back` (`ab` / `ba` still understood). The fastest time is that of
+  the longest move; the start refuses two shots in a row that are the same (in a round also D → A).
+  Setting or clearing C/D or a new route stops a running loop; other changes work from the next move. The
+  Loop tab: rows for C and D with Clear, a Route choice, the picture of one round with a level per shot
+  (the dot found from the status's `step`), Once A → D / D → A. In the simulator over VISCA: B C D C B A
+  back and forth, A B C D A round, each shot within 0.5 degrees. 31 loop tests.
+- **Companion picture buttons:** white balance modes (Auto, Indoor, Outdoor, One push, ATW, Manual,
+  colour temperature), kelvin (direct and up/down), red/blue gain, saturation, hue, picture brightness,
+  contrast, black and white, exposure modes, iris/shutter/gain/brightness/exposure compensation up/down
+  and direct, backlight, sharpness (auto, up/down), WDR strength, noise reduction (2D + 3D), anti-flicker,
+  mirror, flip. Commands from the PTZOptics VISCA list and BirdDog's X5 list (BirdDog has no P400 list
+  online; the P400 speaks the same Sony set). The module doesn't read settings back: mode buttons light
+  for the last one sent from there, and the direct-only levels step from the last value sent. 27 module
+  tests.
+
 ## Audits
 
 - **End of Phase 2:** structure OK. Fixed: camera loops that could die silently; missing Origin check;

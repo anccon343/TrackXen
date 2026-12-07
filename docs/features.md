@@ -11,7 +11,7 @@ use it day to day.
 - [Profiles](#profiles)
 - [Areas](#areas)
 - [The settings pages](#the-settings-pages)
-- [Loop between two shots](#loop-between-two-shots)
+- [Loop through shots A–D](#loop-through-shots-ad)
 - [Beyond the camera picture](#beyond-the-camera-picture)
 - [Tuning tips](#tuning-tips)
 - [How it works with the cameras](#how-it-works-with-the-cameras)
@@ -137,28 +137,31 @@ to do with !.
 - Per camera preset: **Start** (start tracking with the chosen profile once the camera is there),
   **Stop** (stop tracking), or – (like any manual move).
 
-## Loop between two shots
+## Loop through shots A–D
 
-The **Loop** tab glides a camera between shot **A** and shot **B** and back, over and over, with a
-pause at each end; or once, A → B or B → A.
+The **Loop** tab glides a camera from shot to shot, over and over, with a pause at each shot: between
+**A** and **B**, or through **C** and **D** too. With three or four shots the route is **Back and forth**
+(A B C D C B A ...) or **Round** (A B C D A ...). Or once through: A → D or D → A.
 
-- **Shots A and B:** the camera's view now, or a camera preset's view (the camera goes there and takes it).
+- **Shots A–D** (C and D optional): the camera's view now, or a camera preset's view (the camera goes
+  there and takes it). **Clear** leaves C or D out again.
 - **Easing**, as keyframes in an editing program: Linear, Ease in (slow start), Ease out (slow stop) or
   Ease in-out (both), with an **Easing strength** (10–80 %, a cubic Bézier curve's influence).
-- **Time per move** (1–120 s on the slider, up to 600 s), **Pause at each end** (0–30 s), **Zoom too**.
+- **Time per move** (1–120 s on the slider, up to 600 s; every move takes the same time), **Pause at each
+  shot** (0–30 s), **Zoom too**.
 - A picture of one round shows the curve and a dot where the camera is on it.
 - TrackXen drives the camera along the eased path itself: every control tick the path's speed plus a
   correction for where the camera really is, as the nearest speed step (a step changes only once the
   wanted speed is clearly nearer the next one). The zoom moves evenly in field of view, and its speed
   per step is learned from the camera's zoom positions. Pan, tilt and zoom keep one clock, so they
   arrive together.
-- The fastest time the camera can do between the two shots is shown, and a shorter time is lengthened
+- The fastest time the camera can do for the longest move is shown, and a shorter time is lengthened
   to it. Slower than the camera's slowest speed step, it can only go and stop in turns; the page says
   from how many seconds on.
 - Auto tracking goes off while it runs. A manual move, a preset, auto tracking, STOP ALL, a lost camera
   position, or a camera that doesn't follow the path (another controller) ends it. **Stop** slows down
   over 0.6 s. Audio follow leaves a looping camera alone.
-- From Companion: start/stop, once A → B / B → A, a "looping" feedback and variable.
+- From Companion: start/stop, once forward / back, a "looping" feedback and variable.
 
 ## Beyond the camera picture
 
@@ -168,7 +171,9 @@ pause at each end; or once, A → B or B → A.
   send a free camera to that person (a preset, or a registered face). A camera the operator just used is
   left alone, and STOP ALL switches audio follow off.
 - **Bitfocus Companion:** the TrackXen PTZ module runs each camera over VISCA on its own (pan, tilt,
-  zoom, focus, presets, power), also BirdDog P400s on old firmware. When TrackXen runs, its buttons
+  zoom, focus, presets, power, and the picture: white balance and kelvin, red/blue gain, saturation,
+  hue, brightness, contrast, exposure, sharpness, noise reduction, WDR, anti-flicker, mirror and
+  flip), also BirdDog P400s on old firmware. When TrackXen runs, its buttons
   come alive: Auto tracking, the tracking status, profiles, the target, On air, Audio follow and
   STOP ALL; moves and presets then go through TrackXen (smoothed, Preset actions). The HTTP API
   does the same for other tools (user guide, section 7).

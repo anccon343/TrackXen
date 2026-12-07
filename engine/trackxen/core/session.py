@@ -29,7 +29,7 @@ from trackxen.control.kalman import AngleKalman
 from trackxen.control.lens import Lens
 from trackxen.control.shaper import ManualShaper
 from trackxen.core.config import CameraConfig
-from trackxen.core.tracking_settings import (SLOTS, AppSettings, Area, LoopPoint, LoopSettings, PresetLink, View,
+from trackxen.core.tracking_settings import (SLOTS, AppSettings, Area, LOOP_POINTS, LoopPoint, LoopSettings, PresetLink, View,
                                              default_slots, merge,
                                              manual_ramp, sensitivity_gain, smoothness_motion, view_area)
 from trackxen.rules import areas as rules
@@ -536,39 +536,44 @@ class CameraSession:
         return loops.Shot(point.pan, point.tilt, point.zoom)
 
     def loop_limits(self, settings: LoopSettings | None = None) -> dict:
-        """The fastest move between the loop's shots this camera can follow, and the slowest that is still
-        smooth (slower, it can only creep in small steps), in s; None where not known."""
+        """The fastest move between the loop's shots this camera can follow (the slowest of the moves), and the
+        slowest that is still smooth (slower, it can only creep in small steps), in s; None where not known."""
         lp = settings or self.cfg.loop
-        if not (lp.a.set and lp.b.set):
+        points = lp.points()
+        if len(points) < 2:
             return {"fastest": None, "slowest_smooth": None}
-        a, b = self._shot(lp.a), self._shot(lp.b)
         speeds = self.loop_follower.speeds
-        return {"fastest": loops.fastest(a, b, lp.easing, lp.ease, speeds, self.lens, lp.zoom,
-                                         max(self.loop_follower.zoom_rates)),
-                "slowest_smooth": loops.slowest_smooth(a, b, speeds)}
+        legs = self._plan_for(lp, "loop", 1.0).legs()
+        return {"fastest": max(loops.fastest(a, b, lp.easing, lp.ease, speeds, self.lens, lp.zoom,
+                                             max(self.loop_follower.zoom_rates)) for a, b in legs),
+                "slowest_smooth": min(loops.slowest_smooth(a, b, speeds) for a, b in legs)}
+
+    def _plan_for(self, lp: LoopSettings, mode: str, duration: float) -> loops.LoopPlan:
+        return loops.LoopPlan(tuple((n, self._shot(p)) for n, p in lp.points()), duration, lp.easing, lp.ease,
+                              lp.hold, lp.zoom, mode, lp.route)
 
     def loop_update(self, patch: dict) -> LoopSettings:
-        """Change the loop's settings (validated). A running loop takes them from its next move."""
+        """Change the loop's settings (validated). A running loop takes them from its next move; one whose shots
+        or route changed stops."""
         data = self.cfg.loop.model_dump()
         merge(data, patch)
         self.cfg.loop = LoopSettings.model_validate(data)
-        if self.loop:
-            self.loop.plan = self._loop_plan(self.loop.plan.mode)
         self.settings_rev += 1
+        if self.loop and not self.loop.replan(self._loop_plan(self.loop.plan.mode)):
+            self.loop_stop("the loop's shots or route changed")
         return self.cfg.loop
 
     def _loop_plan(self, mode: str) -> loops.LoopPlan:
         lp = self.cfg.loop
         fastest = self.loop_limits()["fastest"] or 0.0
         self.loop_note = f"{lp.duration:g} s is too fast for this camera: {fastest:g} s" if fastest > lp.duration else ""
-        return loops.LoopPlan(self._shot(lp.a), self._shot(lp.b), max(lp.duration, fastest), lp.easing, lp.ease,
-                              lp.hold, lp.zoom, mode)
+        return self._plan_for(lp, mode, max(lp.duration, fastest))
 
     def loop_capture(self, point: str, preset: int = 0) -> None:
-        """Set loop point "a" or "b": the camera's view now, or (preset 1..) the camera preset's view: the preset
+        """Set loop point "a".."d": the camera's view now, or (preset 1..) the camera preset's view: the preset
         is recalled and the point taken once the camera stands still there."""
-        if point not in ("a", "b"):
-            raise ValueError("the loop point is a or b")
+        if point not in LOOP_POINTS:
+            raise ValueError("the loop point is a, b, c or d")
         name = point.upper()
         if not preset:
             pose = self.require_pose()
@@ -595,22 +600,36 @@ class CameraSession:
         self.manual_at, self.cue = now, None
         self._spawn(self.link.recall_preset(preset - 1), f"preset {preset} recall", failed)
 
+    def loop_clear(self, point: str) -> None:
+        """Clear loop point C or D (A and B stay: a loop needs them)."""
+        if point not in ("c", "d"):
+            raise ValueError("only loop points C and D can be cleared")
+        self._set_loop_point(point, LoopPoint())
+        self._event("loop", f"loop point {point.upper()} cleared")
+
     def _set_loop_point(self, point: str, value: LoopPoint) -> None:
         setattr(self.cfg.loop, point, value)
+        if self.loop and not self.loop.replan(self._loop_plan(self.loop.plan.mode)):
+            self.loop_stop(f"loop point {point.upper()} changed")
         self.settings_rev += 1
         if self.save:
             self.save()
 
     def loop_start(self, mode: str = "loop") -> None:
-        """Start the loop ("loop": A -> B -> A ... until stopped) or one move ("ab" or "ba"). Auto tracking goes
-        off; the camera first glides to the starting shot if it isn't there."""
-        if mode not in ("loop", "ab", "ba"):
-            raise ValueError("mode is loop, ab or ba")
+        """Start the loop ("loop": through the shots until stopped) or one run through them ("forward": A -> D,
+        "back": D -> A; "ab" / "ba" are the same). Auto tracking goes off; the camera first glides to the starting
+        shot if it isn't there."""
+        mode = {"ab": "forward", "ba": "back"}.get(mode, mode)
+        if mode not in loops.MODES:
+            raise ValueError("mode is loop, forward or back")
         lp = self.cfg.loop
-        if not (lp.a.set and lp.b.set):
-            raise ValueError("set loop points A and B first")
-        if self._shot(lp.a) == self._shot(lp.b):
-            raise ValueError("loop points A and B are the same shot")
+        points = lp.points()
+        if len(points) < 2:
+            raise ValueError("set at least two loop points (A and B) first")
+        names = " → ".join(n.upper() for n, _ in points)
+        for a, b in self._plan_for(lp, mode, 1.0).legs():
+            if a == b:
+                raise ValueError("two loop points in a row are the same shot")
         pose = self.require_pose()
         if self.tracking:
             self.set_tracking(False, "loop started")
@@ -620,17 +639,21 @@ class CameraSession:
         self.manual_at = now  # audio-follow leaves it alone
         plan = self._loop_plan(mode)
         self.loop = loops.LoopRunner(plan, self.lens, self.loop_follower, pose, now)
-        how = {"loop": "loop A ↔ B", "ab": "move A → B", "ba": "move B → A"}[mode]
+        if mode == "loop":
+            how = "loop " + (" ↔ ".join(n.upper() for n, _ in points) if lp.route == "back_and_forth" or len(points) == 2
+                             else names + " → A")
+        else:
+            how = "move " + (names if mode == "forward" else " → ".join(n.upper() for n, _ in reversed(points)))
         self._event("loop", f"{how} started: {plan.duration:g} s per move, {lp.easing.replace('_', ' ')}"
-                            + (f", {lp.hold:g} s at each end" if mode == "loop" else "")
+                            + (f", {lp.hold:g} s at each shot" if mode == "loop" or len(points) > 2 else "")
                             + (f" ({self.loop_note})" if self.loop_note else ""))
 
-    def loop_stop(self) -> None:
+    def loop_stop(self, why: str = "Stop pressed") -> None:
         """Stop the loop, slowing down over LOOP_STOP_RAMP (STOP ALL and other safety stops are at once)."""
         if not self.loop:
             return
         pan, tilt, _ = self.last_command
-        self._end_loop("Stop pressed")
+        self._end_loop(why)
         self.shaper.take_over(pan, tilt)
         self._stop_ramp = LOOP_STOP_RAMP
         self._manual_active, self.manual_until, self._manual_want = True, 0.0, (0, 0, 0)
@@ -1081,7 +1104,7 @@ class CameraSession:
             "camera_ok": self.link.visca_ok, "tracking": self.tracking, "state": self.state, "target": self.target_id,
             "slot": self.cfg.active_slot, "slot_names": [s.name for s in self.cfg.slots],
             "on_air": self.on_air, "on_air_manual": self.on_air_manual, "audio_follow": self.audio_follow,
-            "loop": self.loop is not None, "loop_ready": self.cfg.loop.a.set and self.cfg.loop.b.set,
+            "loop": self.loop is not None, "loop_ready": len(self.cfg.loop.points()) >= 2,
             "pose": None if pose is None else {"pan": round(pose.pan, 2), "tilt": round(pose.tilt, 2),
                                                "zoom": round(pose.zoom)},
         }

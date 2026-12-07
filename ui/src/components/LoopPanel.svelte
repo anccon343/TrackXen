@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { live, type CameraStatus, type LoopPoint, type LoopSettings } from "../lib/live.svelte";
+  import { live, type CameraStatus, type LoopPoint, type LoopPointName, type LoopRoute, type LoopSettings,
+  } from "../lib/live.svelte";
   import { curvePath, ease, EASINGS, type Easing } from "../lib/easing";
   import { ui } from "../lib/ui.svelte";
   import NumberSlider from "../ui/NumberSlider.svelte";
   import Toggle from "../ui/Toggle.svelte";
 
-  // The loop between two shots (engine: control/loop.py). The camera glides A -> B -> A ... along an eased path,
-  // pausing at each end. The picture of one round shows the curve, and a dot where the camera is on it.
+  // The loop through two to four shots (engine: control/loop.py). The camera glides A -> B (-> C -> D) along an
+  // eased path, pausing at each shot: back and forth (A B C D C B A ...) or round (A B C D A ...). The picture of
+  // one round shows the curve, and a dot where the camera is on it.
   // Settings are sent a moment after the last change (a slider being dragged sends once) and saved at once.
   let { camera }: { camera: CameraStatus } = $props();
   let loop = $derived(camera.loop);
@@ -15,8 +17,9 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: Partial<LoopSettings> = {};
   let busy = $state("");
-  let presetFor = $state<Record<"a" | "b", number>>({ a: 1, b: 2 });
+  let presetFor = $state<Record<LoopPointName, number>>({ a: 1, b: 2, c: 3, d: 4 });
   let s = $derived(draft ?? loop?.settings);
+  const NAMES: LoopPointName[] = ["a", "b", "c", "d"];
 
   function change(patch: Partial<LoopSettings>) {
     if (!s) return;
@@ -46,22 +49,58 @@
 
   const goTo = (p: LoopPoint) => live.request({ type: "goto", camera: camera.id, pan: p.pan, tilt: p.tilt, zoom: p.zoom });
   const deg = (v: number) => `${v.toFixed(1)}°`;
-  const where = (p: LoopPoint) => (p.set ? `${p.preset ? `Preset ${p.preset} · ` : ""}${deg(p.pan)}, ${deg(p.tilt)}` : "not set");
-  const ready = $derived(!!s && s.a.set && s.b.set);
+  const where = (p: LoopPoint, optional: boolean) =>
+    p.set ? `${p.preset ? `Preset ${p.preset} · ` : ""}${deg(p.pan)}, ${deg(p.tilt)}` : optional ? "optional" : "not set";
+  const up = (n: string) => n.toUpperCase();
   const running = $derived(!!loop?.running);
+  // the shots in use: the ones set (while running: the ones the loop runs through)
+  let names = $derived<LoopPointName[]>(running && loop?.points ? loop.points : s ? NAMES.filter((n) => s![n].set) : []);
+  const ready = $derived(names.length >= 2);
+  let route = $derived<LoopRoute>((running && loop?.route) || s?.route || "back_and_forth");
+  let mode = $derived(running ? loop?.mode ?? "loop" : "loop");
 
-  // --- the picture of one round: pause at A, A -> B, pause at B, B -> A ---------------------------------------
-  const W = 300, H = 96, PAD = 14;
+  /** The shots in the order they are visited (indexes into `names`), as the engine's LoopPlan.order(). */
+  function order(n: number, how: string, r: LoopRoute): number[] {
+    const idx = Array.from({ length: n }, (_, i) => i);
+    if (how === "back") return idx.reverse();
+    if (how === "forward" || r === "round" || n === 2) return idx;
+    return [...idx, ...idx.slice(1, -1).reverse()];
+  }
+  const ends = (back: boolean) => {
+    const [first, last] = names.length >= 2 ? [up(names[0]), up(names[names.length - 1])] : ["A", "B"];
+    return back ? `${last} → ${first}` : `${first} → ${last}`;
+  };
+  const routeText = (r: LoopRoute) => {
+    const n = names.map(up);
+    if (n.length < 2) return "";
+    return r === "round" ? [...n, n[0]].join("→") : [...n, ...n.slice(0, -1).reverse()].join("→");
+  };
+
+  // --- the picture of one round: a pause at each shot and the eased moves between them ------------------------
+  const W = 300, H = 96, PAD = 14, TOP = 10;
   let round = $derived(s ? { hold: s.hold, move: Math.max(s.duration, loop?.limits.fastest ?? 0) } : { hold: 0, move: 1 });
-  let total = $derived(2 * round.hold + 2 * round.move);
+  let seq = $derived(order(Math.max(names.length, 2), mode, route));
+  let wraps = $derived(mode === "loop"); // the round ends back at the first shot
+  let slots = $derived(wraps ? seq.length : seq.length - 1); // moves in the picture
+  let total = $derived(Math.max(0.001, slots * (round.hold + round.move) + (wraps ? 0 : round.hold)));
   const x = (t: number) => PAD + (t / total) * (W - 2 * PAD);
-  const yA = H - PAD, yB = PAD;
+  const y = (i: number) => H - PAD - (i / Math.max(1, Math.max(names.length, 2) - 1)) * (H - PAD - TOP);
+  const seg = (k: number) => {
+    const t0 = k * (round.hold + round.move);
+    return { t0, from: seq[k], to: seq[(k + 1) % seq.length] };
+  };
   let path = $derived.by(() => {
     if (!s) return "";
-    const w = x(round.move) - x(0);
-    const a1 = x(round.hold), b1 = x(2 * round.hold + round.move);
-    return `M${x(0)},${yA}L${a1},${yA}` + curvePath(s.easing, s.ease, a1, yA, w, yA - yB).replace("M", "L")
-      + `L${b1},${yB}` + curvePath(s.easing, s.ease, b1, yA, w, yA - yB, true).replace("M", "L");
+    let d = `M${x(0)},${y(seq[0])}`;
+    for (let k = 0; k < slots; k++) {
+      const { t0, from, to } = seg(k);
+      const m0 = x(t0 + round.hold), w = x(t0 + round.hold + round.move) - m0;
+      const y0 = y(from), y1 = y(to);
+      d += `L${m0},${y0}`;
+      d += curvePath(s.easing, s.ease, m0, y0, w, y0 - y1).replace("M", "L");
+    }
+    if (!wraps) d += `L${x(total)},${y(seq[seq.length - 1])}`;
+    return d;
   });
 
   // where the camera is on the picture, moved on between status updates for a smooth dot
@@ -80,24 +119,25 @@
     return () => cancelAnimationFrame(frame);
   });
   let dot = $derived.by(() => {
-    if (!s || !loop?.running || loop.phase === "lead") return null;
+    if (!s || !loop?.running || loop.phase === "lead" || loop.step === undefined) return null;
     const since = (clock - got.at) / 1000;
+    const k = loop.step % seq.length;
+    const { t0, from, to } = seg(k);
     if (loop.phase === "hold") {
       const t = Math.max(0, round.hold - Math.max(0, got.hold - since));
-      return loop.from === "a" ? { x: x(t), y: yA } : { x: x(round.hold + round.move + t), y: yB };
+      return { x: x(t0 + t), y: y(from) };
     }
     const u = Math.min(1, got.progress + since / (loop.length || round.move));
-    const k = ease(s.easing, s.ease, u);
-    return loop.from === "a" ? { x: x(round.hold + u * round.move), y: yA - k * (yA - yB) }
-      : { x: x(2 * round.hold + round.move + u * round.move), y: yB + k * (yA - yB) };
+    const e = ease(s.easing, s.ease, u);
+    return { x: x(t0 + round.hold + u * round.move), y: y(from) + e * (y(to) - y(from)) };
   });
 
   let statusText = $derived.by(() => {
-    if (!loop?.running) return ready ? "Off" : "Set A and B";
+    if (!loop?.running) return ready ? "Off" : "Set two shots";
     const pct = `${Math.round((loop.progress ?? 0) * 100)} %`;
-    if (loop.phase === "lead") return `Going to ${loop.to?.toUpperCase()} first`;
-    if (loop.phase === "hold") return `At ${loop.from?.toUpperCase()} · ${(loop.hold_left ?? 0).toFixed(1)} s`;
-    return `${loop.from?.toUpperCase()} → ${loop.to?.toUpperCase()} · ${pct}`;
+    if (loop.phase === "lead") return `Going to ${up(loop.to ?? "")} first`;
+    if (loop.phase === "hold") return `At ${up(loop.from ?? "")} · ${(loop.hold_left ?? 0).toFixed(1)} s`;
+    return `${up(loop.from ?? "")} → ${up(loop.to ?? "")} · ${pct}`;
   });
 
   let speedHelp = $derived.by(() => {
@@ -120,11 +160,12 @@
       <span class="badge" class:on={running}>{statusText}</span>
     </div>
 
-    <svg viewBox="0 0 {W} {H}" class="round" role="img" aria-label="One round of the loop: pause at A, move to B, pause at B, move back">
-      <line x1={PAD} x2={W - PAD} y1={yA} y2={yA} class="guide" />
-      <line x1={PAD} x2={W - PAD} y1={yB} y2={yB} class="guide" />
-      <text x="2" y={yA + 4} class="lbl">A</text>
-      <text x="2" y={yB + 4} class="lbl">B</text>
+    <svg viewBox="0 0 {W} {H}" class="round" role="img"
+         aria-label="One round of the loop: {routeText(route) || 'set two shots'}, pausing at each shot">
+      {#each Array.from({ length: Math.max(names.length, 2) }, (_, i) => i) as i}
+        <line x1={PAD} x2={W - PAD} y1={y(i)} y2={y(i)} class="guide" />
+        <text x="2" y={y(i) + 4} class="lbl">{up(names[i] ?? (i ? "b" : "a"))}</text>
+      {/each}
       <path d={path} class="curve" class:live={running} />
       {#if dot}<circle cx={dot.x} cy={dot.y} r="5" class="dot" />{/if}
     </svg>
@@ -135,30 +176,49 @@
         <button class="primary" disabled={!ready || !!busy} onclick={() => act("start", { mode: "loop" })}>▶ Start loop</button>
       {/if}
       <div class="once">
-        <button disabled={!ready || running || !!busy} onclick={() => act("start", { mode: "ab" })}>Once A → B</button>
-        <button disabled={!ready || running || !!busy} onclick={() => act("start", { mode: "ba" })}>Once B → A</button>
+        <button disabled={!ready || running || !!busy} onclick={() => act("start", { mode: "forward" })}
+                title="Once through the shots: {names.map(up).join(' → ')}">Once {ends(false)}</button>
+        <button disabled={!ready || running || !!busy} onclick={() => act("start", { mode: "back" })}
+                title="Once through the shots: {[...names].reverse().map(up).join(' → ')}">Once {ends(true)}</button>
       </div>
     </div>
 
     <h3 class="sub">Shots</h3>
-    {#each ["a", "b"] as const as key}
+    {#each NAMES as key}
       {@const p = s[key]}
-      <div class="point">
-        <span class="name">{key.toUpperCase()}</span>
-        <span class="where mono dim">{where(p)}</span>
+      {@const optional = key === "c" || key === "d"}
+      <div class="point" class:unset={!p.set}>
+        <span class="name">{up(key)}</span>
+        <span class="where mono dim">{where(p, optional)}</span>
+        {#if optional && p.set}
+          <button class="small" disabled={running} onclick={() => act("clear", { point: key }, `clear-${key}`)}
+                  title="Leave shot {up(key)} out of the loop">Clear</button>
+        {/if}
         <button class="small" disabled={!p.set || running} onclick={() => goTo(p)} title="Move the camera to this shot">Go to</button>
       </div>
       <div class="point-set">
         <button class="small" disabled={running} onclick={() => act("capture", { point: key }, `here-${key}`)}
-                title="The camera's view now becomes shot {key.toUpperCase()}">Set from view</button>
+                title="The camera's view now becomes shot {up(key)}">Set from view</button>
         <span class="or dim">or</span>
-        <select bind:value={presetFor[key]} disabled={running} aria-label="Camera preset for shot {key.toUpperCase()}">
+        <select bind:value={presetFor[key]} disabled={running} aria-label="Camera preset for shot {up(key)}">
           {#each Array.from({ length: 16 }, (_, i) => i + 1) as n}<option value={n}>Preset {n}</option>{/each}
         </select>
         <button class="small" disabled={running} onclick={() => act("capture", { point: key, preset: presetFor[key] }, `preset-${key}`)}
-                title="The camera goes to the preset; its view there becomes shot {key.toUpperCase()}">Set</button>
+                title="The camera goes to the preset; its view there becomes shot {up(key)}">Set</button>
       </div>
     {/each}
+
+    {#if names.length > 2}
+      <span class="label">Route</span>
+      <div class="routes" role="radiogroup" aria-label="Route">
+        {#each [["back_and_forth", "Back and forth"], ["round", "Round"]] as [id, label]}
+          <button class:on={s.route === id} role="radio" aria-checked={s.route === id} disabled={running}
+                  onclick={() => change({ route: id as LoopRoute })}>
+            <span>{label}</span><span class="mono small-text">{routeText(id as LoopRoute)}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
 
     <h3 class="sub">Motion</h3>
     <div class="easings" role="radiogroup" aria-label="Easing">
@@ -182,14 +242,15 @@
     {#if speedHelp}<p class="help">{speedHelp}</p>{/if}
     {#if loop?.note}<p class="warn">{loop.note}</p>{/if}
 
-    <span class="label">Pause at each end (s)</span>
+    <span class="label">Pause at each shot (s)</span>
     <NumberSlider value={s.hold} min={0} max={30} step={0.5} digits={1} onchange={(v) => change({ hold: v })} />
 
     <div class="row"><span>Zoom too</span><Toggle checked={s.zoom} onchange={(on) => change({ zoom: on })} /></div>
     <p class="help">Off: the zoom stays as it is and only pan and tilt move.</p>
 
     <p class="hint">Auto tracking goes off while the loop runs. Moving the camera by hand, a preset, auto tracking or
-      STOP ALL ends it; Stop slows it down softly. Changes work from the next move.</p>
+      STOP ALL ends it; Stop slows it down softly. Changes work from the next move; adding or clearing a shot or
+      changing the route stops the loop. Every move takes the same time, short or long.</p>
   </div>
 {/if}
 
@@ -210,6 +271,7 @@
   .point { display: flex; align-items: center; gap: 8px; min-height: 32px; }
   .point .name { font-weight: 700; width: 16px; }
   .point .where { flex: 1; font-size: 12px; }
+  .point.unset .name { color: var(--dim); }
   .point-set { display: flex; align-items: center; gap: 6px; margin: 0 0 6px 24px; }
   .point-set select { min-height: 28px; padding: 2px 6px; }
   .or { font-size: 12px; }
@@ -226,4 +288,8 @@
   .go > button { min-height: 44px; font-size: 15px; }
   .stop { background: var(--red); color: #fff; border-color: transparent; }
   .once { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .routes { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+  .routes button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; font-size: 12px; }
+  .routes button.on { color: #fff; }
+  .small-text { font-size: 10px; opacity: 0.85; }
 </style>

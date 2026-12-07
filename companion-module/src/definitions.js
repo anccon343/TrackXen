@@ -1,7 +1,7 @@
 'use strict'
 // Actions, feedbacks, variables and ready-made buttons (presets).
 
-const { messages, PAN_MAX, PRESETS } = require('./visca')
+const { messages, ADJUST, LEVELS, PAN_MAX, PRESETS } = require('./visca')
 
 const STATE_LABELS = {
 	idle: 'Off',
@@ -64,6 +64,39 @@ const WHITE_BALANCE = [
 	{ id: 0x03, label: 'One push' },
 	{ id: 0x04, label: 'Auto tracing (ATW)' },
 	{ id: 0x05, label: 'Manual' },
+	{ id: 0x20, label: 'Colour temperature' },
+]
+const NOISE_LEVELS = [
+	{ id: 'off', label: 'Off', d2: 0, d3: 0 },
+	{ id: 'low', label: 'Low', d2: 1, d3: 2 },
+	{ id: 'mid', label: 'Medium', d2: 3, d3: 4 },
+	{ id: 'high', label: 'High', d2: 5, d3: 8 },
+]
+const FLICKER = [
+	{ id: 0, label: 'Off' },
+	{ id: 1, label: '50 Hz' },
+	{ id: 2, label: '60 Hz' },
+]
+/** Picture switches: the message that sets each, for on/off/toggle. */
+const SWITCHES = {
+	backlight: { label: 'Backlight compensation', send: messages.backlight },
+	exposure_compensation: { label: 'Exposure compensation', send: messages.exposureCompensation },
+	sharpness_auto: { label: 'Auto sharpness', send: messages.sharpnessAuto },
+	mirror: { label: 'Mirror (left-right)', send: messages.mirror },
+	flip: { label: 'Flip (upside down)', send: messages.flip },
+	black_and_white: { label: 'Black and white', send: messages.blackAndWhite },
+}
+const ADJUST_CHOICES = Object.entries(ADJUST).map(([id, a]) => ({ id, label: a.label }))
+const LEVEL_CHOICES = Object.entries(LEVELS).map(([id, l]) => ({ id, label: `${l.label} (${l.min}-${l.max})` }))
+const SWITCH_CHOICES = Object.entries(SWITCHES).map(([id, w]) => ({ id, label: w.label }))
+
+/** What a "Picture: lit when ..." feedback can check: the setting last sent from this connection. */
+const PICTURE_STATES = [
+	...WHITE_BALANCE.map((c) => ({ id: `wb=${c.id}`, label: `White balance: ${c.label}` })),
+	...EXPOSURE_MODES.map((c) => ({ id: `ae=${c.id}`, label: `Exposure: ${c.label}` })),
+	...Object.entries(SWITCHES).map(([id, w]) => ({ id: `${id}=on`, label: `${w.label}: on` })),
+	...NOISE_LEVELS.map((c) => ({ id: `noise=${c.id}`, label: `Noise reduction: ${c.label}` })),
+	...FLICKER.map((c) => ({ id: `flicker=${c.id}`, label: `Anti-flicker: ${c.label}` })),
 ]
 
 const ON_OFF_TOGGLE = [
@@ -101,6 +134,17 @@ function actions(self, base) {
 		run().catch((e) => self.log('warn', `${what}: ${e.message}`))
 	}
 	const tracking = () => self.link.camera || {}
+	const remember = (key, value) => {
+		self.picture[key] = value
+		self.refresh()
+	}
+	const setSwitch = (what, how) => {
+		const w = SWITCHES[what]
+		if (!w) return
+		const on = how === 'toggle' ? self.picture[what] !== 'on' : how === 'on'
+		self.camera.command(w.send(on))
+		remember(what, on ? 'on' : 'off')
+	}
 	return {
 		// --- the camera on its own ---
 		pt_move: {
@@ -268,7 +312,10 @@ function actions(self, base) {
 		exposure_mode: {
 			name: 'Exposure: mode',
 			options: [{ type: 'dropdown', id: 'mode', label: 'Mode', default: 0x00, choices: EXPOSURE_MODES }],
-			callback: ({ options }) => self.camera.command(messages.exposureMode(Number(options.mode))),
+			callback: ({ options }) => {
+				self.camera.command(messages.exposureMode(Number(options.mode)))
+				remember('ae', Number(options.mode))
+			},
 		},
 		exposure_step: {
 			name: 'Exposure: iris, gain, shutter or brightness up/down',
@@ -301,23 +348,148 @@ function actions(self, base) {
 					id: 'on',
 					label: 'Backlight',
 					default: 'on',
-					choices: [
-						{ id: 'on', label: 'On' },
-						{ id: 'off', label: 'Off' },
-					],
+					choices: ON_OFF_TOGGLE,
 				},
 			],
-			callback: ({ options }) => self.camera.command(messages.backlight(options.on === 'on')),
+			callback: ({ options }) => setSwitch('backlight', options.on),
 		},
 		white_balance: {
 			name: 'White balance: mode',
 			options: [{ type: 'dropdown', id: 'mode', label: 'Mode', default: 0x00, choices: WHITE_BALANCE }],
-			callback: ({ options }) => self.camera.command(messages.whiteBalance(Number(options.mode))),
+			callback: ({ options }) => {
+				self.camera.command(messages.whiteBalance(Number(options.mode)))
+				remember('wb', Number(options.mode))
+			},
 		},
 		white_balance_trigger: {
 			name: 'White balance: one push now (in One push mode)',
 			options: [],
 			callback: () => self.camera.command(messages.whiteBalanceTrigger()),
+		},
+		colour_temperature: {
+			name: 'White balance: colour temperature (kelvin)',
+			description: 'Also switches white balance to the mode "Colour temperature".',
+			options: [
+				{ type: 'number', id: 'kelvin', label: 'Kelvin (2500-8000, 100 K steps)', min: 2500, max: 8000, default: 5600 },
+			],
+			callback: ({ options }) => {
+				self.camera.command(messages.whiteBalance(0x20))
+				self.camera.command(messages.colourTemperature(Number(options.kelvin)))
+				remember('wb', 0x20)
+			},
+		},
+		picture_adjust: {
+			name: 'Picture: value up/down',
+			description:
+				'Red/blue gain need white balance Manual; iris, shutter, gain and brightness need an exposure mode that ' +
+				'sets them by hand; exposure compensation needs it on; sharpness needs auto sharpness off.',
+			options: [
+				{ type: 'dropdown', id: 'what', label: 'Value', default: 'red_gain', choices: ADJUST_CHOICES },
+				{
+					type: 'dropdown',
+					id: 'step',
+					label: 'Step',
+					default: 0x02,
+					choices: [
+						{ id: 0x02, label: 'Up' },
+						{ id: 0x03, label: 'Down' },
+						{ id: 0x00, label: 'Reset (camera default)' },
+					],
+				},
+			],
+			callback: ({ options }) => {
+				const a = ADJUST[options.what]
+				if (!a) return
+				// a step is never sent twice: a lost acknowledgement would step twice
+				self.camera.command(messages.adjust(a.step, Number(options.step)), Number(options.step) === 0)
+			},
+		},
+		picture_set: {
+			name: 'Picture: set a value',
+			description:
+				'Ranges differ between camera models; red/blue gain 0-255, exposure compensation 0-14 (7 = none), ' +
+				"sharpness 0-15. Iris, shutter and gain are positions in the camera's own table.",
+			options: [
+				{
+					type: 'dropdown',
+					id: 'what',
+					label: 'Value',
+					default: 'red_gain',
+					choices: ADJUST_CHOICES.filter((c) => ADJUST[c.id].direct !== null),
+				},
+				{ type: 'number', id: 'value', label: 'Value', min: 0, max: 255, default: 0 },
+			],
+			callback: ({ options }) => {
+				const a = ADJUST[options.what]
+				if (!a || a.direct === null) return
+				self.camera.command(messages.direct(a.direct, Math.min(a.max, Number(options.value))))
+			},
+		},
+		picture_level: {
+			name: 'Picture: saturation, hue, brightness or contrast',
+			description:
+				'Up/down step from the last value sent from here (the camera default at first): the camera is not asked.',
+			options: [
+				{ type: 'dropdown', id: 'what', label: 'Setting', default: 'saturation', choices: LEVEL_CHOICES },
+				{
+					type: 'dropdown',
+					id: 'how',
+					label: 'Change',
+					default: 'up',
+					choices: [
+						{ id: 'up', label: 'Up (+1)' },
+						{ id: 'down', label: 'Down (-1)' },
+						{ id: 'set', label: 'Set to' },
+						{ id: 'default', label: 'Camera default' },
+					],
+				},
+				{ type: 'number', id: 'value', label: 'Value (for "Set to")', min: 0, max: 14, default: 7 },
+			],
+			callback: ({ options }) => {
+				const l = LEVELS[options.what]
+				if (!l) return
+				const now = self.levels[options.what] ?? l.start
+				const next = {
+					up: now + 1,
+					down: now - 1,
+					set: Number(options.value),
+					default: l.start,
+				}[options.how]
+				const value = Math.max(l.min, Math.min(l.max, Math.round(next ?? now)))
+				self.levels[options.what] = value
+				if (options.what === 'saturation') self.camera.command(messages.saturation(value))
+				else if (options.what === 'hue') self.camera.command(messages.hue(value))
+				else self.camera.command(messages.direct(l.direct, value))
+				self.refresh()
+			},
+		},
+		picture_switch: {
+			name: 'Picture: on/off settings (mirror, flip, black and white, ...)',
+			options: [
+				{ type: 'dropdown', id: 'what', label: 'Setting', default: 'mirror', choices: SWITCH_CHOICES },
+				{ type: 'dropdown', id: 'on', label: 'Set', default: 'toggle', choices: ON_OFF_TOGGLE },
+			],
+			callback: ({ options }) => setSwitch(options.what, options.on),
+		},
+		noise_reduction: {
+			name: 'Picture: noise reduction',
+			description: 'Sets 2D and 3D noise reduction together.',
+			options: [{ type: 'dropdown', id: 'level', label: 'Level', default: 'mid', choices: NOISE_LEVELS }],
+			callback: ({ options }) => {
+				const n = NOISE_LEVELS.find((c) => c.id === options.level)
+				if (!n) return
+				self.camera.command(messages.noise2d(n.d2))
+				self.camera.command(messages.noise3d(n.d3))
+				remember('noise', n.id)
+			},
+		},
+		flicker: {
+			name: 'Picture: anti-flicker (match the mains frequency of the lights)',
+			options: [{ type: 'dropdown', id: 'mode', label: 'Anti-flicker', default: 1, choices: FLICKER }],
+			callback: ({ options }) => {
+				self.camera.command(messages.flicker(Number(options.mode)))
+				remember('flicker', Number(options.mode))
+			},
 		},
 
 		// --- TrackXen (while it runs and has this camera) ---
@@ -372,9 +544,9 @@ function actions(self, base) {
 				}),
 		},
 		tx_loop: {
-			name: 'TrackXen: Loop between shots A and B',
+			name: 'TrackXen: Loop through shots A-D',
 			description:
-				'The camera glides between the two shots set on TrackXen\'s Loop tab, eased, pausing at each end. Stop slows it down softly.',
+				"The camera glides through the shots set on TrackXen's Loop tab (A and B, C and D if set), eased, pausing at each. Stop slows it down softly.",
 			options: [
 				{
 					type: 'dropdown',
@@ -385,8 +557,8 @@ function actions(self, base) {
 						{ id: 'toggle', label: 'Start / stop the loop' },
 						{ id: 'start', label: 'Start the loop' },
 						{ id: 'stop', label: 'Stop' },
-						{ id: 'ab', label: 'Once A → B' },
-						{ id: 'ba', label: 'Once B → A' },
+						{ id: 'ab', label: 'Once forward (A → B → C → D)' },
+						{ id: 'ba', label: 'Once back (D → C → B → A)' },
 					],
 				},
 			],
@@ -492,10 +664,21 @@ function feedbacks(self, base) {
 		},
 		tx_loop: {
 			type: 'boolean',
-			name: 'TrackXen: the camera is looping between A and B',
+			name: 'TrackXen: the camera is looping',
 			defaultStyle: { bgcolor: combineRgb(40, 110, 200), color: white },
 			options: [],
 			callback: () => Boolean(cam() && cam().loop),
+		},
+		picture: {
+			type: 'boolean',
+			name: 'Picture: lit when this setting was the last one sent from here',
+			description: 'The camera is not asked: a change made elsewhere (web page, remote) does not show.',
+			defaultStyle: { bgcolor: combineRgb(0, 110, 70), color: white },
+			options: [{ type: 'dropdown', id: 'state', label: 'Setting', default: 'wb=0', choices: PICTURE_STATES }],
+			callback: ({ options }) => {
+				const [key, value] = String(options.state).split('=')
+				return self.picture[key] !== undefined && String(self.picture[key]) === value
+			},
 		},
 		last_preset: {
 			type: 'boolean',
@@ -521,13 +704,16 @@ const VARIABLES = [
 		name: `TrackXen: name of profile ${n}`,
 	})),
 	{ variableId: 'on_air', name: 'TrackXen: on air (On air / Off air)' },
-	{ variableId: 'loop', name: 'TrackXen: loop (Looping / Off / Set A and B)' },
+	{ variableId: 'loop', name: 'TrackXen: loop (Looping / Off / Set two shots)' },
 	{ variableId: 'pan', name: 'TrackXen: pan in degrees' },
 	{ variableId: 'tilt', name: 'TrackXen: tilt in degrees' },
 	{ variableId: 'zoom', name: 'TrackXen: zoom position' },
 	{ variableId: 'pt_speed', name: 'Pan/tilt speed of the move buttons' },
 	{ variableId: 'zoom_speed', name: 'Zoom speed of the zoom buttons' },
 	{ variableId: 'last_preset', name: 'Last preset recalled from here' },
+	{ variableId: 'white_balance', name: 'White balance mode last set from here' },
+	{ variableId: 'exposure_mode', name: 'Exposure mode last set from here' },
+	...Object.entries(LEVELS).map(([id, l]) => ({ variableId: id, name: `${l.label} last set from here` })),
 ]
 
 /** @returns {import('@companion-module/base').CompanionVariableValues} */
@@ -543,7 +729,7 @@ function variableValues(self) {
 		app_settings: cam ? String(cam.slot + 1) : '',
 		app_settings_name: cam ? names[cam.slot] || '' : '',
 		on_air: cam ? (cam.on_air ? 'On air' : 'Off air') : '',
-		loop: cam ? (cam.loop ? 'Looping' : cam.loop_ready === false ? 'Set A and B' : 'Off') : '',
+		loop: cam ? (cam.loop ? 'Looping' : cam.loop_ready === false ? 'Set two shots' : 'Off') : '',
 		pan: cam && cam.pose ? cam.pose.pan.toFixed(1) : '',
 		tilt: cam && cam.pose ? cam.pose.tilt.toFixed(1) : '',
 		zoom: cam && cam.pose ? String(cam.pose.zoom) : '',
@@ -552,6 +738,10 @@ function variableValues(self) {
 		last_preset: self.control.lastPreset ? String(self.control.lastPreset) : '',
 	}
 	for (let n = 1; n <= 5; n++) values[`app_settings_name_${n}`] = names[n - 1] || `Profile ${n}`
+	const label = (list, id) => (id === undefined ? '' : (list.find((c) => c.id === id) || {}).label || '')
+	values.white_balance = label(WHITE_BALANCE, self.picture.wb)
+	values.exposure_mode = label(EXPOSURE_MODES, self.picture.ae)
+	for (const id of Object.keys(LEVELS)) values[id] = self.levels[id] === undefined ? '-' : String(self.levels[id])
 	return values
 }
 
@@ -666,6 +856,136 @@ function presets(self, base) {
 		)
 	}
 
+	// --- picture: white balance, colour, exposure ---
+	const lit = (state) => [{ feedbackId: 'picture', options: { state } }]
+	const step = (id, category, name, text, what, dir) =>
+		button(id, category, name, text, [{ actionId: 'picture_adjust', options: { what, step: dir } }])
+	const level = (id, category, name, text, what, how, value = 7) =>
+		button(id, category, name, text, [{ actionId: 'picture_level', options: { what, how, value } }])
+	const toggle = (id, category, name, text, what) =>
+		button(
+			id,
+			category,
+			name,
+			text,
+			[{ actionId: 'picture_switch', options: { what, on: 'toggle' } }],
+			[],
+			lit(`${what}=on`),
+		)
+
+	const WB_TEXT = {
+		0x00: 'AUTO',
+		0x01: 'INDOOR',
+		0x02: 'OUTDOOR',
+		0x03: 'ONE PUSH\\nMODE',
+		0x04: 'ATW',
+		0x05: 'MANUAL',
+		0x20: 'KELVIN\\nMODE',
+	}
+	for (const c of WHITE_BALANCE) {
+		button(
+			`wb_${c.id}`,
+			'White balance',
+			`White balance: ${c.label}`,
+			`WB\\n${WB_TEXT[c.id]}`,
+			[{ actionId: 'white_balance', options: { mode: c.id } }],
+			[],
+			lit(`wb=${c.id}`),
+		)
+	}
+	button(
+		'wb_trigger',
+		'White balance',
+		'One push now',
+		'WB\\nONE PUSH\\nNOW',
+		[{ actionId: 'white_balance_trigger', options: {} }],
+		[],
+		[],
+		{ bgcolor: combineRgb(90, 70, 0) },
+	)
+	for (const k of [3200, 4300, 5600, 6500]) {
+		button(`wb_kelvin_${k}`, 'White balance', `Colour temperature ${k} K`, `${k} K`, [
+			{ actionId: 'colour_temperature', options: { kelvin: k } },
+		])
+	}
+	step('wb_temp_up', 'White balance', 'Colour temperature up', 'KELVIN\\n+', 'colour_temperature', 0x02)
+	step('wb_temp_down', 'White balance', 'Colour temperature down', 'KELVIN\\n-', 'colour_temperature', 0x03)
+	step('wb_red_up', 'White balance', 'Red gain up (Manual)', 'RED\\n+', 'red_gain', 0x02)
+	step('wb_red_down', 'White balance', 'Red gain down (Manual)', 'RED\\n-', 'red_gain', 0x03)
+	step('wb_red_reset', 'White balance', 'Red gain reset', 'RED\\nRESET', 'red_gain', 0x00)
+	step('wb_blue_up', 'White balance', 'Blue gain up (Manual)', 'BLUE\\n+', 'blue_gain', 0x02)
+	step('wb_blue_down', 'White balance', 'Blue gain down (Manual)', 'BLUE\\n-', 'blue_gain', 0x03)
+	step('wb_blue_reset', 'White balance', 'Blue gain reset', 'BLUE\\nRESET', 'blue_gain', 0x00)
+
+	const LEVEL_TEXT = { saturation: 'SAT', hue: 'HUE', picture_brightness: 'BRIGHT', contrast: 'CONTR' }
+	for (const [id, l] of Object.entries(LEVELS)) {
+		const t = LEVEL_TEXT[id]
+		level(`${id}_up`, 'Colour', `${l.label} up`, `${t} +\\n${v(id)}`, id, 'up')
+		level(`${id}_down`, 'Colour', `${l.label} down`, `${t} -\\n${v(id)}`, id, 'down')
+		level(`${id}_default`, 'Colour', `${l.label} to the camera default`, `${t}\\nDEFAULT`, id, 'default')
+	}
+	toggle('black_and_white', 'Colour', 'Black and white on/off', 'B&W', 'black_and_white')
+
+	for (const c of EXPOSURE_MODES) {
+		button(
+			`ae_${c.id}`,
+			'Exposure',
+			`Exposure: ${c.label}`,
+			`EXPOSURE\\n${c.label.toUpperCase()}`,
+			[{ actionId: 'exposure_mode', options: { mode: c.id } }],
+			[],
+			lit(`ae=${c.id}`),
+		)
+	}
+	for (const [what, text] of [
+		['iris', 'IRIS'],
+		['shutter', 'SHUTTER'],
+		['gain', 'GAIN'],
+		['brightness', 'BRIGHT'],
+		['exposure_compensation', 'EXP COMP'],
+	]) {
+		step(`${what}_up`, 'Exposure', `${ADJUST[what].label} up`, `${text}\\n+`, what, 0x02)
+		step(`${what}_down`, 'Exposure', `${ADJUST[what].label} down`, `${text}\\n-`, what, 0x03)
+	}
+	toggle(
+		'exposure_compensation',
+		'Exposure',
+		'Exposure compensation on/off',
+		'EXP COMP\\nON/OFF',
+		'exposure_compensation',
+	)
+	toggle('backlight', 'Exposure', 'Backlight compensation on/off', 'BACK\\nLIGHT', 'backlight')
+
+	toggle('sharpness_auto', 'Picture', 'Auto sharpness on/off', 'AUTO\\nSHARP', 'sharpness_auto')
+	step('sharpness_up', 'Picture', 'Sharpness up', 'SHARP\\n+', 'sharpness', 0x02)
+	step('sharpness_down', 'Picture', 'Sharpness down', 'SHARP\\n-', 'sharpness', 0x03)
+	step('wdr_up', 'Picture', 'WDR strength up', 'WDR\\n+', 'wdr', 0x02)
+	step('wdr_down', 'Picture', 'WDR strength down', 'WDR\\n-', 'wdr', 0x03)
+	for (const c of NOISE_LEVELS) {
+		button(
+			`noise_${c.id}`,
+			'Picture',
+			`Noise reduction: ${c.label}`,
+			`NOISE\\n${c.label.toUpperCase()}`,
+			[{ actionId: 'noise_reduction', options: { level: c.id } }],
+			[],
+			lit(`noise=${c.id}`),
+		)
+	}
+	for (const c of FLICKER) {
+		button(
+			`flicker_${c.id}`,
+			'Picture',
+			`Anti-flicker: ${c.label}`,
+			`FLICKER\\n${c.label.toUpperCase()}`,
+			[{ actionId: 'flicker', options: { mode: c.id } }],
+			[],
+			lit(`flicker=${c.id}`),
+		)
+	}
+	toggle('mirror', 'Picture', 'Mirror on/off', 'MIRROR', 'mirror')
+	toggle('flip', 'Picture', 'Flip (upside down) on/off', 'FLIP', 'flip')
+
 	button('power_on', 'Camera', 'Power on', 'POWER\\nON', [{ actionId: 'power', options: { power: 'on' } }])
 	button('power_standby', 'Camera', 'Standby', 'STANDBY', [{ actionId: 'power', options: { power: 'standby' } }])
 	button(
@@ -756,8 +1076,8 @@ function presets(self, base) {
 	button(
 		'tx_loop',
 		'TrackXen',
-		'Loop A ↔ B: start / stop',
-		'LOOP\\nA ↔ B',
+		'Loop: start / stop',
+		'LOOP',
 		[{ actionId: 'tx_loop', options: { what: 'toggle' } }],
 		[],
 		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
@@ -765,8 +1085,8 @@ function presets(self, base) {
 	button(
 		'tx_loop_ab',
 		'TrackXen',
-		'Loop: once A → B',
-		'ONCE\\nA → B',
+		'Loop: once forward (A → B → C → D)',
+		'ONCE\\nFORWARD',
 		[{ actionId: 'tx_loop', options: { what: 'ab' } }],
 		[],
 		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
@@ -774,8 +1094,8 @@ function presets(self, base) {
 	button(
 		'tx_loop_ba',
 		'TrackXen',
-		'Loop: once B → A',
-		'ONCE\\nB → A',
+		'Loop: once back (D → C → B → A)',
+		'ONCE\\nBACK',
 		[{ actionId: 'tx_loop', options: { what: 'ba' } }],
 		[],
 		[{ feedbackId: 'tx_loop', options: {} }, unavailable],

@@ -1,4 +1,5 @@
-"""Loop between two shots: the camera glides from A to B and back along an eased path.
+"""Loop through two to four shots (A, B, C, D): the camera glides from shot to shot along an eased path,
+back and forth (A B C D C B A ...) or round (A B C D A ...).
 
 A camera preset recall or a VISCA absolute move runs at the camera's own speed, with its own start and stop:
 neither can be eased. So TrackXen drives the camera itself, like a keyframe animation:
@@ -27,6 +28,8 @@ from trackxen.control.controller import SpeedTable
 from trackxen.control.lens import Lens
 
 EASINGS = ("linear", "ease_in", "ease_out", "ease_in_out")
+ROUTES = ("back_and_forth", "round")
+MODES = ("loop", "forward", "back")  # until stopped; once through the shots A -> D; once D -> A
 GAIN = 1.8  # deg/s of correction per degree the camera is off the path (and the same for the zoom, relative)
 ZOOM_STEPS = 8  # VISCA zoom speeds 0..7, sent as steps 1..8
 ZOOM_FULL_RANGE_S = 3.0  # first guess: the top zoom speed covers the whole range in this long
@@ -236,41 +239,90 @@ class Follower:
 
 @dataclass
 class LoopPlan:
-    a: Shot
-    b: Shot
+    points: tuple[tuple[str, Shot], ...]  # (name, shot) in order: ("a", ...), ("b", ...), ... at least two
     duration: float  # s per move (already at least the fastest the camera can do)
     kind: str = "ease_in_out"
     amount: float = 0.5
-    hold: float = 2.0  # s at each end
+    hold: float = 2.0  # s at each shot
     zoom: bool = True
-    mode: str = "loop"  # "loop": A -> B -> A ... until stopped; "ab" / "ba": one move, then done
+    mode: str = "loop"  # "loop": through the shots until stopped; "forward" / "back": once through, then done
+    route: str = "back_and_forth"  # "loop" with 3-4 shots: A B C D C B A ... or round: A B C D A ...
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(n for n, _ in self.points)
+
+    def order(self) -> list[int]:
+        """The shots in the order they are visited (indexes into points). Mode "loop" repeats it from the start
+        (with two shots: A B A B ...)."""
+        idx = list(range(len(self.points)))
+        if self.mode == "back":
+            return idx[::-1]
+        if self.mode == "forward" or self.route == "round" or len(idx) == 2:
+            return idx
+        return idx + idx[-2:0:-1]  # back and forth: 0 1 2 3 2 1 (then 0 again)
+
+    def legs(self) -> list[tuple[Shot, Shot]]:
+        """Every move the plan makes (once round for a loop, which then starts again from the first shot)."""
+        order = self.order()
+        pairs = list(zip(order, order[1:]))
+        if self.mode == "loop":
+            pairs.append((order[-1], order[0]))
+        return [(self.points[i][1], self.points[j][1]) for i, j in dict.fromkeys(pairs)]
 
 
 class LoopRunner:
     """Runs a LoopPlan: first to the starting shot (if the camera isn't there), then the moves and the
-    pauses at the ends. step() gives the speed steps each tick; `ended` says why it stopped by itself."""
+    pauses at the shots. step() gives the speed steps each tick; `ended` says why it stopped by itself."""
 
     def __init__(self, plan: LoopPlan, lens: Lens, follower: Follower, pose: Pose, now: float):
         self.plan, self.lens, self.follower = plan, lens, follower
-        self.ended = ""  # why it stopped ("" while running; "done" after a single move)
+        self.ended = ""  # why it stopped ("" while running; "done" after a single run through the shots)
         self.legs = 0  # moves finished
-        first, second = (plan.b, plan.a) if plan.mode == "ba" else (plan.a, plan.b)
-        self.at_name, self.to_name = ("b", "a") if plan.mode == "ba" else ("a", "b")
+        self.pos = 0  # where in plan.order() the camera is (or is headed, during the lead-in)
+        first = self._shot(0)
         here = Shot(pose.pan, pose.tilt, pose.zoom if plan.zoom else first.zoom)
         self.off_since: float | None = None
         follower.reset()
         if self._close(here, first, pose.zoom):
-            self._start_leg(first, second, plan.duration, now, lead=False)
+            self._start_leg(first, self._shot(1), plan.duration, now, lead=False)
         else:
             self._start_leg(here, first, self._lead_time(here, first), now, lead=True)
 
     # --- the plan --------------------------------------------------------------------------------------
 
+    def _index(self, pos: int) -> int:
+        order = self.plan.order()
+        return order[pos % len(order)]
+
+    def _shot(self, pos: int) -> Shot:
+        return self.plan.points[self._index(pos)][1]
+
+    def _name(self, pos: int) -> str:
+        return self.plan.points[self._index(pos)][0]
+
+    @property
+    def at_name(self) -> str:
+        return self._name(self.pos)
+
+    @property
+    def to_name(self) -> str:
+        return self._name(self.pos + 1)
+
+    def replan(self, plan: LoopPlan) -> bool:
+        """New settings for the next move; False when the shots themselves changed (a shot added or cleared):
+        the runner can't carry on then."""
+        if plan.names != self.plan.names or plan.mode != self.plan.mode or plan.route != self.plan.route:
+            return False
+        self.plan = plan
+        return True
+
     def _lead_time(self, here: Shot, first: Shot) -> float:
         """To the first shot in about the same time a move of that size takes in the loop (at least LEAD_MIN s)."""
         p = self.plan
-        spans = [(abs(first.pan - here.pan), abs(p.b.pan - p.a.pan), 1.0),
-                 (abs(first.tilt - here.tilt), abs(p.b.tilt - p.a.tilt), 1.0)]
+        a, b = self._shot(0), self._shot(1)
+        spans = [(abs(first.pan - here.pan), abs(b.pan - a.pan), 1.0),
+                 (abs(first.tilt - here.tilt), abs(b.tilt - a.tilt), 1.0)]
         share = max(d / max(span, floor) for d, span, floor in spans)
         lead = min(p.duration, p.duration * share)
         quick = fastest(here, first, "ease_in_out", 0.5, self.follower.speeds, self.lens, p.zoom, max(self.follower.zoom_rates))
@@ -293,10 +345,11 @@ class LoopRunner:
             self.lead = False  # (at the starting shot now: the loop proper begins after the pause)
         else:
             self.legs += 1
-            if self.plan.mode != "loop":
+            self.pos += 1
+            if self.plan.mode != "loop" and self.pos >= len(self.plan.order()) - 1:
                 self.phase, self.ended = "done", "done"
                 return
-            self.at_name, self.to_name = self.to_name, self.at_name
+            self.pos %= len(self.plan.order())
         self.phase, self.hold_until = "hold", now + self.plan.hold
 
     # --- every tick ---------------------------------------------------------------------------------
@@ -309,8 +362,7 @@ class LoopRunner:
             if now < self.hold_until:
                 self.follower.reset()
                 return 0, 0, 0
-            src, dst = (p.a, p.b) if self.at_name == "a" else (p.b, p.a)
-            self._start_leg(src, dst, p.duration, now, lead=False)
+            self._start_leg(self._shot(self.pos), self._shot(self.pos + 1), p.duration, now, lead=False)
         t = now - self.started
         where, speed = self.glide.at(t)
         if self.phase == "move" and t >= self.glide.duration:
@@ -339,6 +391,7 @@ class LoopRunner:
         return {
             "phase": "lead" if moving and self.lead else self.phase,
             "from": "here" if self.lead else self.at_name, "to": self.at_name if self.lead else self.to_name,
+            "points": list(self.plan.names), "route": self.plan.route, "step": self.pos,  # (in the plan's order)
             "progress": round(min(1.0, max(0.0, (now - self.started) / self.glide.duration)), 3) if moving else 0.0,
             "length": round(self.glide.duration, 2),
             "hold_left": round(max(0.0, self.hold_until - now), 1) if self.phase == "hold" else 0.0,

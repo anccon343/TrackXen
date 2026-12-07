@@ -36,9 +36,35 @@ press and the matching stop action on release.
 
 Presets are counted from 1, like TrackXen and BirdUI (preset 1 is VISCA preset 0).
 
-**Loop A ↔ B** starts and stops TrackXen's loop between two shots (set them on TrackXen's Loop tab):
-the camera glides there and back, eased, pausing at each end; it lights up while looping. **Once
-A → B** / **Once B → A** make a single move. A move button pressed meanwhile ends the loop.
+### Colour and picture
+
+The categories **White balance**, **Colour**, **Exposure** and **Picture** have buttons for the camera's
+picture settings, sent straight to the camera over VISCA (TrackXen isn't needed):
+
+- **White balance**: Auto, Indoor, Outdoor, One push (+ *One push now*), ATW, Manual and Kelvin mode;
+  3200 / 4300 / 5600 / 6500 K; kelvin up/down; red and blue gain up/down/reset (in Manual).
+- **Colour**: saturation, hue, picture brightness and contrast up/down/default; black and white.
+- **Exposure**: Full auto, Manual, Shutter priority, Iris priority, Bright; iris, shutter, gain,
+  brightness and exposure compensation up/down; exposure compensation on/off; backlight.
+- **Picture**: auto sharpness, sharpness up/down, WDR strength up/down, noise reduction Off / Low /
+  Medium / High, anti-flicker Off / 50 Hz / 60 Hz, mirror, flip (ceiling mount).
+
+A value only changes in the mode that sets it by hand: red/blue gain in white balance Manual, iris in
+exposure Manual or Iris priority, and so on. The module doesn't read settings back from the camera:
+a mode button lights up when it was the last one pressed here, and saturation, hue, brightness and
+contrast step from the last value sent here (the camera default at first). The commands are the
+Sony VISCA set as PTZOptics and BirdDog list it; a command a camera doesn't have is logged as
+"syntax error" and does nothing.
+
+**Picture: set a value** sets red/blue gain, iris, shutter, gain and the others to an exact number.
+
+### Loop
+
+**Loop** starts and stops TrackXen's loop through its shots A and B, and C and D when they are set (set
+them on TrackXen's Loop tab, where you also choose back and forth, A B C D C B A, or round, A B C D A):
+the camera glides from shot to shot, eased, pausing at each; the button lights up while looping.
+**Once forward** (A → B → C → D) / **Once back** (D → C → B → A) go through the shots once. A move
+button pressed meanwhile ends the loop.
 
 ### When TrackXen starts or stops
 

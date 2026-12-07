@@ -22,6 +22,27 @@ test('messages are the Sony VISCA bytes, speeds and presets in range', () => {
 	assert.equal(hex(messages.power(false)), '8101040003ff')
 })
 
+test('picture messages: white balance, colour, exposure values and switches', () => {
+	assert.equal(hex(messages.whiteBalance(0x20)), '8101043520ff') // colour temperature mode
+	assert.equal(hex(messages.colourTemperature(5600)), '81010420010fff') // (5600-2500)/100 = 31 = 0x1F
+	assert.equal(hex(messages.colourTemperature(2500)), '810104200000ff')
+	assert.equal(hex(messages.colourTemperature(9999)), '810104200307ff') // at most 8000 K = 0x37
+	assert.equal(hex(messages.adjust(0x03, 0x02)), '8101040302ff') // red gain up
+	assert.equal(hex(messages.direct(0x44, 0xa5)), '8101044400000a05ff') // blue gain 165
+	assert.equal(hex(messages.direct(0x4e, 300)), '8101044e00000f0fff') // at most 255
+	assert.equal(hex(messages.saturation(4)), '8101044900000004ff')
+	assert.equal(hex(messages.hue(20)), '8101044f0000000eff') // at most 14
+	assert.equal(hex(messages.noise2d(9)), '8101045305ff') // 2D at most 5
+	assert.equal(hex(messages.noise3d(8)), '8101045408ff')
+	assert.equal(hex(messages.sharpnessAuto(false)), '8101040503ff')
+	assert.equal(hex(messages.exposureCompensation(true)), '8101043e02ff')
+	assert.equal(hex(messages.flicker(1)), '8101042301ff')
+	assert.equal(hex(messages.mirror(true)), '8101046102ff')
+	assert.equal(hex(messages.flip(false)), '8101046603ff')
+	assert.equal(hex(messages.blackAndWhite(true)), '8101046304ff')
+	assert.equal(hex(messages.blackAndWhite(false)), '8101046300ff')
+})
+
 async function connected(protocol = 'sony', options = {}) {
 	const fake = await new FakeCamera(protocol).start()
 	const camera = new ViscaCamera({ host: '127.0.0.1', port: fake.port, protocol, ...options })

@@ -39,6 +39,8 @@ function createInstanceClass(base) {
 			this.settings = c
 			this.ptSpeed = c.ptSpeed
 			this.zoomSpeed = c.zoomSpeed
+			this.picture = {} // picture settings last sent from here (for feedbacks): {wb: 0x00, mirror: 'on', ...}
+			this.levels = {} // saturation, hue, ... last sent from here
 			this.camera = new ViscaCamera({ host: c.host, port: c.port, protocol: c.protocol, log })
 			this.link = new TrackXenLink({
 				address: c.trackxen,

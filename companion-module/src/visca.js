@@ -62,6 +62,28 @@ function focus(speed) {
 
 const presetNumber = (number) => clamp(number, 1, PRESETS) - 1
 
+/** Values that step up and down: the step command's byte and the direct command's byte. */
+const ADJUST = {
+	red_gain: { label: 'Red gain', step: 0x03, direct: 0x43, max: 255 },
+	blue_gain: { label: 'Blue gain', step: 0x04, direct: 0x44, max: 255 },
+	colour_temperature: { label: 'Colour temperature', step: 0x20, direct: null, max: 0x37 },
+	iris: { label: 'Iris', step: 0x0b, direct: 0x4b, max: 255 },
+	shutter: { label: 'Shutter', step: 0x0a, direct: 0x4a, max: 255 },
+	gain: { label: 'Gain', step: 0x0c, direct: 0x4c, max: 255 },
+	brightness: { label: 'Brightness (exposure mode Bright)', step: 0x0d, direct: 0x4d, max: 255 },
+	exposure_compensation: { label: 'Exposure compensation', step: 0x0e, direct: 0x4e, max: 14 },
+	sharpness: { label: 'Sharpness (aperture)', step: 0x02, direct: 0x42, max: 15 },
+	wdr: { label: 'Wide dynamic range (WDR) strength', step: 0x21, direct: 0x51, max: 255 },
+}
+
+/** Picture levels with no step command: set directly, so the module keeps the last value it sent. */
+const LEVELS = {
+	saturation: { label: 'Saturation', min: 0, max: 14, start: 4 },
+	hue: { label: 'Hue', min: 0, max: 14, start: 7 },
+	picture_brightness: { label: 'Picture brightness', min: 0, max: 14, start: 7, direct: 0xa1 },
+	contrast: { label: 'Contrast', min: 0, max: 14, start: 7, direct: 0xa2 },
+}
+
 const messages = {
 	panTilt,
 	panTiltStop: () => panTilt(0, 0),
@@ -80,6 +102,41 @@ const messages = {
 	backlight: (on) => msg(0x01, 0x04, 0x33, on ? 0x02 : 0x03),
 	whiteBalance: (mode) => msg(0x01, 0x04, 0x35, mode),
 	whiteBalanceTrigger: () => msg(0x01, 0x04, 0x10, 0x05),
+
+	// --- picture: colour, sharpness, noise, exposure values ---
+	// Byte codes follow Sony VISCA as PTZOptics (G2) and BirdDog (X5) list them. BirdDog didn't publish a
+	// P400 list; it speaks the same Sony set. A camera that lacks one answers "syntax error" (logged).
+	/** Relative step of a value (ADJUST below): step 0x02 up, 0x03 down, 0x00 back to the default. */
+	adjust: (code, step) => msg(0x01, 0x04, code, step),
+	/** A value set directly (DIRECT below), sent as two nibbles 0p 0q. */
+	direct: (code, value) => {
+		const v = clamp(value, 0, 255)
+		return msg(0x01, 0x04, code, 0x00, 0x00, v >> 4, v & 0x0f)
+	},
+	/** Colour temperature in kelvin (2500-8000, 100 K steps); used in the white balance mode "Colour temperature". */
+	colourTemperature: (kelvin) => {
+		const v = clamp((clamp(kelvin, 2500, 8000) - 2500) / 100, 0, 0x37)
+		return msg(0x01, 0x04, 0x20, v >> 4, v & 0x0f)
+	},
+	/** Saturation (colour gain) 0-14: 0 = 60 %, 4 = 100 %, 14 = 200 %. */
+	saturation: (level) => msg(0x01, 0x04, 0x49, 0x00, 0x00, 0x00, clamp(level, 0, 14)),
+	/** Hue 0-14: 7 = no shift, 0 = -14°, 14 = +14°. */
+	hue: (level) => msg(0x01, 0x04, 0x4f, 0x00, 0x00, 0x00, clamp(level, 0, 14)),
+	/** Sharpness (aperture) mode: auto or manual. */
+	sharpnessAuto: (on) => msg(0x01, 0x04, 0x05, on ? 0x02 : 0x03),
+	/** 2D noise reduction 0 (off) - 5. */
+	noise2d: (level) => msg(0x01, 0x04, 0x53, clamp(level, 0, 5)),
+	/** 3D noise reduction 0 (off) - 8. */
+	noise3d: (level) => msg(0x01, 0x04, 0x54, clamp(level, 0, 8)),
+	exposureCompensation: (on) => msg(0x01, 0x04, 0x3e, on ? 0x02 : 0x03),
+	/** Anti-flicker: 0 off, 1 50 Hz, 2 60 Hz. */
+	flicker: (mode) => msg(0x01, 0x04, 0x23, clamp(mode, 0, 2)),
+	/** Mirror (left-right). */
+	mirror: (on) => msg(0x01, 0x04, 0x61, on ? 0x02 : 0x03),
+	/** Flip (upside down, e.g. a ceiling mount). */
+	flip: (on) => msg(0x01, 0x04, 0x66, on ? 0x02 : 0x03),
+	/** Black and white picture on or off. */
+	blackAndWhite: (on) => msg(0x01, 0x04, 0x63, on ? 0x04 : 0x00),
 	inquiryPower: () => Buffer.from([0x81, 0x09, 0x04, 0x00, 0xff]),
 }
 
@@ -365,4 +422,17 @@ class ViscaCamera extends EventEmitter {
 	}
 }
 
-module.exports = { ViscaCamera, messages, frame, unframe, parseReplies, PT, PORTS, PAN_MAX, TILT_MAX, PRESETS }
+module.exports = {
+	ViscaCamera,
+	messages,
+	ADJUST,
+	LEVELS,
+	frame,
+	unframe,
+	parseReplies,
+	PT,
+	PORTS,
+	PAN_MAX,
+	TILT_MAX,
+	PRESETS,
+}

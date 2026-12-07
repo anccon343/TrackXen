@@ -35,20 +35,25 @@ export interface AreaInView {
 export type TrackingState = "idle" | "no_target" | "searching" | "tracking" | "angle_fixed" | "lost" | "no_video";
 
 export interface LoopPoint { set: boolean; pan: number; tilt: number; zoom: number; preset: number }
+export type LoopPointName = "a" | "b" | "c" | "d";
+export type LoopRoute = "back_and_forth" | "round";
 export interface LoopSettings {
-  a: LoopPoint; b: LoopPoint;
+  a: LoopPoint; b: LoopPoint; c: LoopPoint; d: LoopPoint; // C and D optional (unset ones are skipped)
+  route: LoopRoute; // with 3-4 shots: A B C D C B A ... or A B C D A ...
   duration: number; // s per move
   easing: import("./easing").Easing;
   ease: number; // 0.1..0.8
-  hold: number; // s at each end
+  hold: number; // s at each shot
   zoom: boolean;
 }
-/** The loop between two shots (engine: control/loop.py); the fields after `running` only while it runs. */
+/** The loop through 2-4 shots (engine: control/loop.py); the fields after `running` only while it runs. */
 export interface LoopStatus {
   running: boolean;
   phase?: "lead" | "move" | "settle" | "hold" | "done";
-  from?: "a" | "b" | "here"; to?: "a" | "b";
-  progress?: number; length?: number; hold_left?: number; legs?: number; mode?: "loop" | "ab" | "ba";
+  from?: LoopPointName | "here"; to?: LoopPointName;
+  progress?: number; length?: number; hold_left?: number; legs?: number; mode?: "loop" | "forward" | "back";
+  points?: LoopPointName[]; route?: LoopRoute;
+  step?: number; // where in the route the camera is (0 = the first shot)
   settings: LoopSettings;
   limits: { fastest: number | null; slowest_smooth: number | null };
   note: string;

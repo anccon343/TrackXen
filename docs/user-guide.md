@@ -134,23 +134,27 @@ their position 20 times a second over VISCA.
 - The **PTZ** tab moves the camera by hand; its moves start and stop softly by Smoothness
   (section 4). Moving a camera by hand (here, in vMix, with a joystick) stops tracking, unless
   "Resume after a manual move" is on (Guided setup: Picking the target).
-- The **Loop** tab glides the camera between two shots, over and over (below).
+- The **Loop** tab glides the camera through two to four shots, over and over (below).
 
-### The loop between two shots
+### The loop through shots A–D
 
-For a slow, steady move between two shots: a stage from left to right during a song, a slow push in on
-the altar and back. The camera glides from shot **A** to shot **B**, pauses, glides back, and so on,
-until you stop it.
+For a slow, steady move between shots: a stage from left to right during a song, a slow push in on
+the altar and back, a round of the band. The camera glides from shot **A** to shot **B**, pauses, and
+so on, until you stop it. Shots **C** and **D** are optional.
 
 1. **Shots:** frame shot A with the PTZ tab (or a camera preset) and press **Set from view** next to A,
    or choose a preset and press **Set** (the camera goes to the preset and takes its view there). The
-   same for B. **Go to** shows a shot again.
+   same for B, and for C and D if you want more stops. **Go to** shows a shot again; **Clear** leaves C
+   or D out.
+   With three or four shots, choose the **Route**: *Back and forth* (A → B → C → D → C → B → A ...) or
+   *Round* (A → B → C → D → A ...).
 2. **Motion:** the **easing**, as in an editing program's keyframes: *Linear* (even speed, starts and
    stops at once), *Ease in* (starts slowly), *Ease out* (slows down into the shot) or *Ease in-out*
    (both: the smoothest). **Easing strength** is how strong the slow start and stop are. **Time per
-   move** is how long one glide takes; **Pause at each end** how long it stays at A and at B. **Zoom
+   move** is how long one glide takes (every move the same, short or long); **Pause at each shot** how
+   long it stays at each. **Zoom
    too** off: only pan and tilt move.
-3. **Start loop** (or **Once A → B** / **Once B → A** for a single move). If the camera isn't at the
+3. **Start loop** (or **Once A → D** / **Once D → A** to go through the shots once). If the camera isn't at the
    first shot, it glides there first. The picture of one round shows where the camera is on the curve.
 4. **Stop** slows it down softly. STOP ALL stops at once.
 
@@ -159,11 +163,11 @@ until you stop it.
   a looping camera alone.
 - TrackXen drives the camera itself (a camera preset recall can't be eased): it follows an eased path
   with the camera's speed steps and its position, so the zoom and pan arrive together.
-- The page says the fastest time this camera can do between the two shots (a shorter time is
+- The page says the fastest time this camera can do for the longest move (a shorter time is
   lengthened to it). Very slow moves are limited by the camera's slowest speed: below it, a camera can
   only move in small steps (a G2's slowest pan is about 1.7°/s; the page says from how many seconds on).
 - Changes work from the next move, and are saved at once (the loop belongs to the camera, not to a
-  profile).
+  profile). Setting or clearing C or D, or changing the route, stops a running loop.
 
 ## 4. Setting up a venue: the Guided setup
 
@@ -335,7 +339,9 @@ firmware too (it needs no BirdDog REST API).
      camera without TrackXen.
    - **TrackXen's PIN**: only if the PIN is on (section 9).
 4. Drag ready-made buttons from the connection's **Presets**: arrows, zoom, focus, camera presets 1-12
-   (and saving them), power, and the TrackXen buttons (Auto tracking, status, Profiles 1-5, the loop, the
+   (and saving them), power, the picture (White balance, Colour, Exposure, Picture: kelvin, red/blue
+   gain, saturation, hue, brightness, contrast, iris, shutter, gain, sharpness, noise reduction, WDR,
+   anti-flicker, mirror, flip...), and the TrackXen buttons (Auto tracking, status, Profiles 1-5, the loop, the
    target, the home position, On air, STOP ALL).
 
 Without TrackXen the camera buttons work and the TrackXen buttons are greyed out. Open TrackXen and,
@@ -362,8 +368,11 @@ If the PIN is on (section 9), also add the header `X-TrackXen-PIN` with the PIN 
 | Let go of the target | `{"type": "clear_target", "camera": "cam1"}` |
 | On air: on / off / follow vMix | `{"type": "on_air", "camera": "cam1", "on": true}` (`false`, or `null`) |
 | Audio follow on / off | `{"type": "audio_follow", "camera": "cam1", "on": true}` |
-| Loop A ↔ B start / stop | `{"type": "loop", "camera": "cam1", "action": "toggle"}` (or `"start"`, `"stop"`) |
-| Loop once A → B | `{"type": "loop", "camera": "cam1", "action": "start", "mode": "ab"}` (or `"ba"`) |
+| Loop start / stop | `{"type": "loop", "camera": "cam1", "action": "toggle"}` (or `"start"`, `"stop"`) |
+| Loop once through the shots | `{"type": "loop", "camera": "cam1", "action": "start", "mode": "forward"}` (or `"back"`) |
+| Loop shot from the view / a preset | `{"type": "loop", "camera": "cam1", "action": "capture", "point": "c"}` (`"preset": 3` for a preset) |
+| Loop: leave C or D out | `{"type": "loop", "camera": "cam1", "action": "clear", "point": "d"}` |
+| Loop route | `{"type": "loop", "camera": "cam1", "action": "set", "settings": {"route": "round"}}` (or `"back_and_forth"`) |
 
 On/off values are `true` or `false` (`1`/`0` and `"true"`/`"false"` also work); anything else is
 refused. `GET /api/companion` gives each camera's address and tracking status.

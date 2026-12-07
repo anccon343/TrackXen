@@ -262,21 +262,31 @@ class PresetLink(FiniteModel):
 
 
 class LoopPoint(View):
-    """One end of the loop: a viewing angle, and the camera preset it was taken from (0: the view as it was)."""
+    """One shot of the loop: a viewing angle, and the camera preset it was taken from (0: the view as it was)."""
 
     preset: int = Field(0, ge=0, le=128)
 
 
+LOOP_POINTS = ("a", "b", "c", "d")
+
+
 class LoopSettings(FiniteModel):
-    """The loop between two shots (control/loop.py): one per camera, whatever the profile."""
+    """The loop through two to four shots (control/loop.py): one per camera, whatever the profile."""
 
     a: LoopPoint = Field(default_factory=LoopPoint)
     b: LoopPoint = Field(default_factory=LoopPoint)
+    c: LoopPoint = Field(default_factory=LoopPoint)  # C and D are optional: unset ones are skipped
+    d: LoopPoint = Field(default_factory=LoopPoint)
+    route: Literal["back_and_forth", "round"] = "back_and_forth"  # A B C D C B A ... or A B C D A ...
     duration: float = Field(10.0, ge=0.5, le=600.0)  # s per move
     easing: Literal["linear", "ease_in", "ease_out", "ease_in_out"] = "ease_in_out"
     ease: float = Field(0.5, ge=0.1, le=0.8)  # how strong the easing is (the curve's influence)
-    hold: float = Field(2.0, ge=0.0, le=120.0)  # s at each end
+    hold: float = Field(2.0, ge=0.0, le=120.0)  # s at each shot
     zoom: bool = True  # the zoom moves too (off: it stays as it is)
+
+    def points(self) -> list[tuple[str, LoopPoint]]:
+        """The shots that are set, in order (e.g. A, B, D when C is unset)."""
+        return [(n, p) for n in LOOP_POINTS if (p := getattr(self, n)).set]
 
 
 def sensitivity_gain(sensitivity: int) -> float:

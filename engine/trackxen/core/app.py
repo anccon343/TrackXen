@@ -756,9 +756,12 @@ class App:
         if action == "set":  # settings (saved at once: they belong to the camera, not to a profile)
             session.loop_update(cmd["settings"])
             self._save_settings()
-        elif action == "capture":  # point "a" or "b": the view now, or a camera preset's view (preset 1..)
+        elif action == "capture":  # point "a".."d": the view now, or a camera preset's view (preset 1..)
             session.loop_capture(str(cmd["point"]), int(cmd.get("preset", 0)))
-        elif action == "start":  # mode "loop" (until stopped), "ab" or "ba" (one move)
+        elif action == "clear":  # point "c" or "d"
+            session.loop_clear(str(cmd["point"]))
+            self._save_settings()
+        elif action == "start":  # mode "loop" (until stopped), "forward" or "back" (once through; also "ab" / "ba")
             session.loop_start(str(cmd.get("mode", "loop")))
         elif action == "stop":
             session.loop_stop()

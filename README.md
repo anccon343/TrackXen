@@ -27,8 +27,8 @@ conferences, panels.
   shots for a podium, pick and ignore areas, and no-tracking areas.
 - **5 profiles per camera:** complete tracking setups ("Sermon", "Worship", "Panel") switched
   live, from Stream Deck, or by recalling a camera preset.
-- **Loop between two shots:** the camera glides from shot A to B and back, eased like keyframes
-  (ease in, ease out, ease in-out), with a pause at each end.
+- **Loop through shots A–D:** the camera glides from shot to shot, back and forth or round, eased like
+  keyframes (ease in, ease out, ease in-out), with a pause at each shot.
 - **Auto framing:** groups of people, space in front of the face, closer when someone sits.
 - **Calm on air:** a camera on Program (vMix tally, or the On air switch) moves calmly and doesn't jump
   to a new target.

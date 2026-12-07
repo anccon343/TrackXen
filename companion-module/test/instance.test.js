@@ -155,6 +155,48 @@ test('without TrackXen: the camera buttons work, the TrackXen ones only say why 
 	}
 })
 
+test('picture buttons: white balance, levels and switches send VISCA and light their buttons', async () => {
+	const fake = await new FakeCamera().start()
+	const { instance, action, feedback, status } = await connection({ host: '127.0.0.1', port: fake.port })
+	try {
+		assert.ok(await until(() => status()[0] === InstanceStatus.Ok))
+		assert.equal(instance.variables.saturation, '-')
+		action('white_balance', { mode: 0x05 })
+		action('picture_adjust', { what: 'red_gain', step: 0x02 })
+		action('colour_temperature', { kelvin: 3200 })
+		action('picture_level', { what: 'saturation', how: 'up' }) // from the default 4
+		action('picture_level', { what: 'contrast', how: 'set', value: 9 })
+		action('picture_switch', { what: 'mirror', on: 'toggle' })
+		action('noise_reduction', { level: 'off' })
+		action('picture_set', { what: 'blue_gain', value: 200 })
+		await sleep(400)
+		assert.deepEqual(fake.commands(), [
+			'8101043505ff', // white balance Manual
+			'8101040302ff', // red gain up
+			'8101043520ff', // colour temperature mode ...
+			'810104200007ff', // ... 3200 K
+			'8101044900000005ff', // saturation 5
+			'810104a200000009ff', // contrast 9
+			'8101046102ff', // mirror on
+			'8101045300ff',
+			'8101045400ff',
+			'8101044400000c08ff', // blue gain 200
+		])
+		assert.equal(instance.variables.saturation, '5')
+		assert.equal(instance.variables.contrast, '9')
+		assert.equal(instance.variables.white_balance, 'Colour temperature')
+		assert.equal(feedback('picture', { state: 'wb=32' }), true) // 0x20
+		assert.equal(feedback('picture', { state: 'wb=5' }), false)
+		assert.equal(feedback('picture', { state: 'mirror=on' }), true)
+		assert.equal(feedback('picture', { state: 'noise=off' }), true)
+		action('picture_switch', { what: 'mirror', on: 'toggle' })
+		assert.equal(feedback('picture', { state: 'mirror=on' }), false)
+	} finally {
+		await instance.destroy()
+		fake.close()
+	}
+})
+
 test('with TrackXen: its buttons, feedbacks and variables come alive, and go when it closes', async () => {
 	const fake = await new FakeCamera().start()
 	const cam = camera('cam1', '127.0.0.1', { tracking: true, state: 'tracking', target: 3, slot: 1, on_air: true })

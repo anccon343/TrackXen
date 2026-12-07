@@ -1,4 +1,4 @@
-"""The loop between two shots: easing curves, the follower against a simulated camera, and the session's rules."""
+"""The loop through two to four shots: easing curves, the follower against a simulated camera, and the session's rules."""
 
 import time
 
@@ -52,6 +52,11 @@ def test_the_fastest_move_respects_the_cameras_top_speed_and_the_easing():
 
 # --- the follower against a simulated camera ------------------------------------------------------------
 
+def two(a, b, **kw):
+    """A plan between two shots A and B."""
+    return loops.LoopPlan((("a", a), ("b", b)), **kw)
+
+
 class SimCamera:
     """Speed steps take effect `delay` s after they are sent; positions are reported `report` s late."""
 
@@ -87,7 +92,8 @@ class SimCamera:
 def run_loop(plan, seconds, cam=None, speeds=None, lens=None):
     speeds, lens = speeds or SpeedTable(), lens or Lens()
     follower = loops.Follower(speeds, lens.zoom_max)
-    cam = cam or SimCamera(speeds, [800.0 * (k + 1) for k in range(8)], pan=plan.a.pan, tilt=plan.a.tilt, zoom=plan.a.zoom)
+    cam = cam or SimCamera(speeds, [800.0 * (k + 1) for k in range(8)], pan=plan.points[0][1].pan, tilt=plan.points[0][1].tilt,
+                             zoom=plan.points[0][1].zoom)
     now, dt = 1000.0, 0.02
     cam.run(now, 0.0)
     runner = loops.LoopRunner(plan, lens, follower, cam.pose(now), now)
@@ -108,7 +114,7 @@ def run_loop(plan, seconds, cam=None, speeds=None, lens=None):
 
 
 def test_the_camera_follows_an_eased_pan_and_comes_back():
-    plan = loops.LoopPlan(loops.Shot(-20, 0, ZOOM), loops.Shot(20, 5, ZOOM), duration=8.0, hold=1.0, zoom=False)
+    plan = two(loops.Shot(-20, 0, ZOOM), loops.Shot(20, 5, ZOOM), duration=8.0, hold=1.0, zoom=False)
     runner, cam, errors, log, _ = run_loop(plan, 19.5)  # A -> B, a pause, B -> A, a pause, then on again
     assert not runner.ended and runner.legs == 2
     assert max(errors) < 1.0  # within a degree of the eased path all the way (40 degrees in 8 s)
@@ -120,7 +126,7 @@ def test_the_camera_follows_an_eased_pan_and_comes_back():
 
 
 def test_speed_steps_change_calmly_not_back_and_forth_every_tick():
-    plan = loops.LoopPlan(loops.Shot(-20, 0, ZOOM), loops.Shot(20, 0, ZOOM), duration=10.0, hold=0.0, zoom=False, mode="ab")
+    plan = two(loops.Shot(-20, 0, ZOOM), loops.Shot(20, 0, ZOOM), duration=10.0, hold=0.0, zoom=False, mode="forward")
     _, cam, _, _, _ = run_loop(plan, 12.0)
     pans = [s[0] for s in cam.sent]
     changes = sum(1 for a, b in zip(pans, pans[1:]) if a != b)
@@ -130,7 +136,7 @@ def test_speed_steps_change_calmly_not_back_and_forth_every_tick():
 
 
 def test_a_single_move_ends_by_itself_at_the_other_shot():
-    plan = loops.LoopPlan(loops.Shot(0, 0, ZOOM), loops.Shot(15, -3, ZOOM), duration=4.0, hold=0.5, zoom=False, mode="ab")
+    plan = two(loops.Shot(0, 0, ZOOM), loops.Shot(15, -3, ZOOM), duration=4.0, hold=0.5, zoom=False, mode="forward")
     runner, cam, _, _, _ = run_loop(plan, 10.0)
     assert runner.ended == "done" and runner.legs == 1
     assert abs(cam.pan - 15) < 0.4 and abs(cam.tilt + 3) < 0.4
@@ -138,7 +144,7 @@ def test_a_single_move_ends_by_itself_at_the_other_shot():
 
 def test_the_zoom_glides_too_and_its_speed_is_learned():
     lens = Lens()
-    plan = loops.LoopPlan(loops.Shot(0, 0, 1000.0), loops.Shot(10, 0, 9000.0), duration=6.0, hold=0.5, mode="ab")
+    plan = two(loops.Shot(0, 0, 1000.0), loops.Shot(10, 0, 9000.0), duration=6.0, hold=0.5, mode="forward")
     real = [1500.0 * (k + 1) for k in range(8)]  # twice the first guess
     cam = SimCamera(SpeedTable(), real, pan=0.0, zoom=1000.0)
     runner, cam, _, _, follower = run_loop(plan, 10.0, cam=cam, lens=lens)
@@ -149,7 +155,7 @@ def test_the_zoom_glides_too_and_its_speed_is_learned():
 
 
 def test_from_elsewhere_the_camera_first_glides_to_the_starting_shot():
-    plan = loops.LoopPlan(loops.Shot(-10, 0, ZOOM), loops.Shot(10, 0, ZOOM), duration=5.0, hold=0.3, zoom=False)
+    plan = two(loops.Shot(-10, 0, ZOOM), loops.Shot(10, 0, ZOOM), duration=5.0, hold=0.3, zoom=False)
     cam = SimCamera(SpeedTable(), [800.0] * 8, pan=30.0)
     runner, cam, _, log, _ = run_loop(plan, 25.0, cam=cam)
     phases = [row[1] for row in log]
@@ -164,9 +170,44 @@ def test_a_camera_that_does_not_follow_stops_the_loop():
         def run(self, now, dt):
             self.history.append(Pose(now, self.pan, self.tilt, self.zoom))  # never moves
 
-    plan = loops.LoopPlan(loops.Shot(0, 0, ZOOM), loops.Shot(40, 0, ZOOM), duration=4.0, zoom=False)
+    plan = two(loops.Shot(0, 0, ZOOM), loops.Shot(40, 0, ZOOM), duration=4.0, zoom=False)
     runner, _, _, _, _ = run_loop(plan, 6.0, cam=Stuck(SpeedTable(), [800.0] * 8))
     assert runner.ended == "the camera isn't following the path"
+
+
+def test_the_route_through_four_shots_back_and_forth_or_round():
+    shots = tuple((n, loops.Shot(k * 10.0, 0, ZOOM)) for k, n in enumerate("abcd"))
+    plan = loops.LoopPlan(shots, 5.0)
+    assert plan.order() == [0, 1, 2, 3, 2, 1]  # then A again
+    assert len(plan.legs()) == 6
+    plan.route = "round"
+    assert plan.order() == [0, 1, 2, 3] and len(plan.legs()) == 4  # D -> A closes the round
+    plan.mode = "back"
+    assert plan.order() == [3, 2, 1, 0] and len(plan.legs()) == 3
+
+
+def test_the_camera_visits_c_and_d_and_comes_back_through_them():
+    shots = (("a", loops.Shot(0, 0, ZOOM)), ("b", loops.Shot(10, 0, ZOOM)), ("c", loops.Shot(10, 6, ZOOM)),
+             ("d", loops.Shot(-5, 6, ZOOM)))
+    plan = loops.LoopPlan(shots, duration=2.5, hold=0.3, zoom=False)
+    runner, cam, errors, log, _ = run_loop(plan, 6 * 3.5 + 1.0)
+    stops = []
+    for row in log:
+        if row[1] == "hold" and (not stops or stops[-1][0] != row[2]):
+            stops.append((row[2], row[3], row[4]))
+    assert [name for name, _, _ in stops][:6] == ["b", "c", "d", "c", "b", "a"]
+    d = next(s for s in stops if s[0] == "d")
+    assert abs(d[1] - -5) < 0.4 and abs(d[2] - 6) < 0.4
+    assert max(errors) < 1.0 and not runner.ended
+
+
+def test_once_forward_through_three_shots_pauses_at_the_middle_one_and_ends():
+    shots = (("a", loops.Shot(0, 0, ZOOM)), ("b", loops.Shot(8, 0, ZOOM)), ("d", loops.Shot(8, -4, ZOOM)))
+    plan = loops.LoopPlan(shots, duration=2.0, hold=0.4, zoom=False, mode="forward")
+    runner, cam, _, log, _ = run_loop(plan, 10.0)
+    assert runner.ended == "done" and runner.legs == 2
+    assert any(row[1] == "hold" and row[2] == "b" for row in log)
+    assert abs(cam.pan - 8) < 0.4 and abs(cam.tilt + 4) < 0.4
 
 
 # --- the session ---------------------------------------------------------------------------------------
@@ -245,8 +286,42 @@ def test_the_loop_needs_two_different_points():
     with pytest.raises(ValueError, match="same shot"):
         s.loop_start()
     s.cfg.loop = LoopSettings()
-    with pytest.raises(ValueError, match="set loop points"):
+    with pytest.raises(ValueError, match="at least two loop points"):
         s.loop_start()
+
+
+def test_points_c_and_d_join_the_loop_and_can_be_cleared():
+    s, log, saved = looping_session()
+    s.link.set_pose(20.0, 6.0)
+    s.loop_capture("d")  # C unset: A, B, D
+    assert [n for n, _ in s.cfg.loop.points()] == ["a", "b", "d"]
+    s.loop_start()
+    assert log.said("loop A ↔ B ↔ D started") and s.loop.plan.names == ("a", "b", "d")
+    s.loop_update({"route": "round"})  # a different route: the running loop stops
+    assert s.loop is None and log.said("loop stopped: the loop's shots or route changed")
+    s.loop_start("forward")
+    assert log.said("move A → B → D started")
+    s.loop_clear("d")
+    assert not s.cfg.loop.d.set and s.loop is None and log.said("loop point D cleared")
+    with pytest.raises(ValueError):
+        s.loop_clear("a")
+    assert s.companion_status()["loop_ready"]
+
+
+def test_a_round_needs_its_closing_move_to_be_a_move_too():
+    s, _, _ = looping_session()
+    s.cfg.loop.c = s.cfg.loop.a.model_copy()  # C = A: back and forth is fine, round would stand still C -> A
+    s.loop_start()
+    s.loop_stop()
+    s.cfg.loop.route = "round"
+    with pytest.raises(ValueError, match="same shot"):
+        s.loop_start()
+
+
+def test_once_ab_and_ba_are_still_understood():
+    s, log, _ = looping_session()
+    s.loop_start("ba")
+    assert s.loop.plan.mode == "back" and log.said("move B → A started")
 
 
 def test_a_time_too_short_for_the_camera_is_lengthened_and_said():
