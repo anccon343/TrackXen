@@ -94,7 +94,10 @@ const SWITCH_CHOICES = Object.entries(SWITCHES).map(([id, w]) => ({ id, label: w
 const PICTURE_STATES = [
 	...WHITE_BALANCE.map((c) => ({ id: `wb=${c.id}`, label: `White balance: ${c.label}` })),
 	...EXPOSURE_MODES.map((c) => ({ id: `ae=${c.id}`, label: `Exposure: ${c.label}` })),
-	...Object.entries(SWITCHES).map(([id, w]) => ({ id: `${id}=on`, label: `${w.label}: on` })),
+	...Object.entries(SWITCHES).flatMap(([id, w]) => [
+		{ id: `${id}=on`, label: `${w.label}: on` },
+		{ id: `${id}=off`, label: `${w.label}: off` },
+	]),
 	...NOISE_LEVELS.map((c) => ({ id: `noise=${c.id}`, label: `Noise reduction: ${c.label}` })),
 	...FLICKER.map((c) => ({ id: `flicker=${c.id}`, label: `Anti-flicker: ${c.label}` })),
 ]
@@ -525,14 +528,16 @@ function actions(self, base) {
 					choices: [
 						{ id: 'on', label: 'On' },
 						{ id: 'off', label: 'Off' },
+						{ id: 'toggle', label: 'Toggle' },
 						{ id: 'auto', label: 'Follow vMix' },
 					],
 				},
 			],
 			callback: ({ options }) =>
-				linked('On Air', () =>
-					self.link.command({ type: 'on_air', on: options.on === 'auto' ? null : options.on === 'on' }),
-				),
+				linked('On Air', () => {
+					const on = options.on === 'toggle' ? !tracking().on_air : options.on === 'on'
+					return self.link.command({ type: 'on_air', on: options.on === 'auto' ? null : on })
+				}),
 		},
 		tx_audio_follow: {
 			name: 'TrackXen: Audio follow',
@@ -680,6 +685,25 @@ function feedbacks(self, base) {
 				return self.picture[key] !== undefined && String(self.picture[key]) === value
 			},
 		},
+		speed_is: {
+			type: 'boolean',
+			name: "Speed: the move buttons' speed is",
+			defaultStyle: { bgcolor: combineRgb(0, 150, 70), color: white },
+			options: [
+				{
+					type: 'dropdown',
+					id: 'what',
+					label: 'Speed',
+					default: 'pt',
+					choices: [
+						{ id: 'pt', label: 'Pan/tilt' },
+						{ id: 'zoom', label: 'Zoom' },
+					],
+				},
+				{ type: 'number', id: 'value', label: 'Speed', min: 1, max: PAN_MAX, default: 6 },
+			],
+			callback: ({ options }) => (options.what === 'zoom' ? self.zoomSpeed : self.ptSpeed) === Number(options.value),
+		},
 		last_preset: {
 			type: 'boolean',
 			name: 'Preset: the last one recalled from here',
@@ -745,196 +769,536 @@ function variableValues(self) {
 	return values
 }
 
+// --- ready-made buttons ---------------------------------------------------------------------------------
+//
+// One look for every button: dark keys, a tint per category so a page is easy to tell apart, white text in
+// capitals, at most three short lines. A key that switches something shows its state in words (ON / OFF) and
+// lights up: green for on or selected, blue for a preset or loop, orange for a profile, red for on air and
+// stop. Values the module knows (speeds, saturation, ...) are on the key. Boolean feedbacks carry their style
+// in the preset, so a dragged key lights up as shown.
+
+/** Text on a key: lines joined with Companion's line break. */
+const lines = (...parts) => parts.filter((p) => p !== '' && p !== undefined).join('\\n')
+
+const UP = '▲'
+const DOWN = '▼'
+
 /** @returns {import('@companion-module/base').CompanionPresetDefinitions} */
 function presets(self, base) {
-	const { combineRgb } = base
-	const white = combineRgb(255, 255, 255)
-	const black = combineRgb(0, 0, 0)
-	const grey = combineRgb(50, 50, 50)
+	const { combineRgb: rgb } = base
+	const C = {
+		text: rgb(255, 255, 255),
+		soft: rgb(170, 170, 170),
+		key: rgb(28, 28, 28), // moves
+		stop: rgb(175, 0, 0),
+		preset: rgb(16, 42, 74),
+		presetOn: rgb(0, 105, 210),
+		save: rgb(70, 38, 0),
+		saveText: rgb(255, 196, 110),
+		tx: rgb(14, 34, 58),
+		on: rgb(0, 150, 70), // switched on / the selected one
+		profile: rgb(40, 40, 40),
+		profileOn: rgb(225, 115, 0),
+		air: rgb(205, 0, 0),
+		loop: rgb(18, 44, 80),
+		loopOn: rgb(35, 110, 215),
+		warn: rgb(205, 125, 0),
+		lost: rgb(165, 0, 0),
+		wb: rgb(14, 48, 58),
+		colour: rgb(52, 22, 60),
+		exposure: rgb(62, 44, 6),
+		picture: rgb(30, 32, 58),
+		dial: rgb(36, 36, 36),
+		camera: rgb(28, 28, 28),
+	}
 	const v = (id) => `$(${self.label}:${id})`
+	const styles = Object.fromEntries(Object.entries(feedbacks(self, base)).map(([id, f]) => [id, f.defaultStyle || {}]))
 	/** @type {import('@companion-module/base').CompanionPresetDefinitions} */
 	const out = {}
-	const button = (id, category, name, text, down, up = [], fb = [], style = {}) => {
+
+	/**
+	 * One ready-made key.
+	 * @param {string} id
+	 * @param {string} category
+	 * @param {string} name shown in Companion's preset list
+	 * @param {{text: string, bg?: number, color?: number, size?: string}} look
+	 * @param {{down?: any[], up?: any[], left?: any[], right?: any[], fb?: any[]}} parts
+	 */
+	const key = (id, category, name, look, { down = [], up = [], left, right, fb = [] } = {}) => {
+		const step = { down, up }
+		if (left || right) Object.assign(step, { rotate_left: left || [], rotate_right: right || [] })
 		out[id] = {
 			type: 'button',
 			category,
 			name,
-			style: { text, size: 'auto', color: white, bgcolor: black, ...style },
-			steps: [{ down, up }],
-			feedbacks: fb,
+			style: {
+				text: look.text,
+				size: look.size || 'auto',
+				color: look.color ?? C.text,
+				bgcolor: look.bg ?? C.key,
+			},
+			...(left || right ? { options: { rotaryActions: true } } : {}),
+			steps: [step],
+			// a boolean feedback's look goes with the preset (a dragged key gets no default style)
+			feedbacks: fb.map((f) => ({ ...f, style: { ...styles[f.feedbackId], ...(f.style || {}) } })),
 		}
 	}
-	const unavailable = { feedbackId: 'trackxen_unavailable', options: {} }
+	const act = (actionId, options = {}, delay) => ({ actionId, options, ...(delay ? { delay } : {}) })
+	const fb = (feedbackId, options = {}, style) => ({ feedbackId, options, ...(style ? { style } : {}) })
+	const unavailable = fb('trackxen_unavailable')
 
-	for (const choice of DIRECTION_CHOICES) {
-		button(
-			`pt_${choice.id}`,
+	// --- Pan/Tilt: the arrows as a pad (↖ ↑ ↗ / ← HOME → / ↙ ↓ ↘), then stop and speed ---
+	const pad = ['up_left', 'up', 'up_right', 'left', 'home', 'right', 'down_left', 'down', 'down_right']
+	for (const dir of pad) {
+		if (dir === 'home') {
+			key('pt_home', 'Pan/Tilt', 'Home', { text: 'HOME', size: '18' }, { down: [act('pt_home')] })
+			continue
+		}
+		const label = DIRECTION_CHOICES.find((c) => c.id === dir).label
+		key(
+			`pt_${dir}`,
 			'Pan/Tilt',
-			choice.label,
-			ARROWS[choice.id],
-			[{ actionId: 'pt_move', options: { dir: choice.id, speed: 0 } }],
-			[{ actionId: 'pt_stop', options: {} }],
-			[],
-			{ size: '30' },
+			`Move ${label.toLowerCase()} (while held)`,
+			{ text: ARROWS[dir], size: '44' },
+			{ down: [act('pt_move', { dir, speed: 0 })], up: [act('pt_stop')] },
 		)
 	}
-	button('pt_home', 'Pan/Tilt', 'Home', 'HOME', [{ actionId: 'pt_home', options: {} }])
-	button('stop', 'Pan/Tilt', 'Stop', 'STOP', [{ actionId: 'stop', options: {} }])
-	button('pt_faster', 'Pan/Tilt', 'Faster', `P/T\\nSPEED +\\n${v('pt_speed')}`, [
-		{ actionId: 'pt_speed', options: { how: 'up', value: 6 } },
-	])
-	button('pt_slower', 'Pan/Tilt', 'Slower', `P/T\\nSPEED -\\n${v('pt_speed')}`, [
-		{ actionId: 'pt_speed', options: { how: 'down', value: 6 } },
-	])
+	key('stop', 'Pan/Tilt', 'Stop pan, tilt and zoom', { text: 'STOP', size: '24', bg: C.stop }, { down: [act('stop')] })
+	key(
+		'pt_slower',
+		'Pan/Tilt',
+		'Pan/tilt speed down',
+		{ text: lines('P/T SPD', DOWN) },
+		{
+			down: [act('pt_speed', { how: 'down', value: 6 })],
+		},
+	)
+	key('pt_speed_show', 'Pan/Tilt', 'Pan/tilt speed (shows it)', { text: lines('P/T', 'SPEED', v('pt_speed')) })
+	key(
+		'pt_faster',
+		'Pan/Tilt',
+		'Pan/tilt speed up',
+		{ text: lines('P/T SPD', UP) },
+		{
+			down: [act('pt_speed', { how: 'up', value: 6 })],
+		},
+	)
+	for (const [name, value] of [
+		['SLOW', 3],
+		['MEDIUM', 8],
+		['FAST', 16],
+	]) {
+		key(
+			`pt_speed_${name.toLowerCase()}`,
+			'Pan/Tilt',
+			`Pan/tilt speed: ${name.toLowerCase()} (${value})`,
+			{
+				text: lines('P/T', name),
+			},
+			{
+				down: [act('pt_speed', { how: 'set', value })],
+				fb: [fb('speed_is', { what: 'pt', value })],
+			},
+		)
+	}
 
-	button(
+	// --- Zoom and focus ---
+	key(
 		'zoom_in',
-		'Zoom',
-		'Zoom in',
-		'ZOOM\\nIN',
-		[{ actionId: 'zoom_move', options: { dir: 'in', speed: 0 } }],
-		[{ actionId: 'zoom_stop', options: {} }],
+		'Zoom & focus',
+		'Zoom in (while held)',
+		{ text: lines('ZOOM', 'IN') },
+		{
+			down: [act('zoom_move', { dir: 'in', speed: 0 })],
+			up: [act('zoom_stop')],
+		},
 	)
-	button(
+	key(
 		'zoom_out',
-		'Zoom',
-		'Zoom out',
-		'ZOOM\\nOUT',
-		[{ actionId: 'zoom_move', options: { dir: 'out', speed: 0 } }],
-		[{ actionId: 'zoom_stop', options: {} }],
+		'Zoom & focus',
+		'Zoom out (while held)',
+		{ text: lines('ZOOM', 'OUT') },
+		{
+			down: [act('zoom_move', { dir: 'out', speed: 0 })],
+			up: [act('zoom_stop')],
+		},
 	)
-	button('zoom_faster', 'Zoom', 'Faster', `ZOOM\\nSPEED +\\n${v('zoom_speed')}`, [
-		{ actionId: 'zoom_speed', options: { how: 'up', value: 4 } },
-	])
-	button('zoom_slower', 'Zoom', 'Slower', `ZOOM\\nSPEED -\\n${v('zoom_speed')}`, [
-		{ actionId: 'zoom_speed', options: { how: 'down', value: 4 } },
-	])
-
-	button('focus_auto', 'Focus', 'Auto focus', 'AUTO\\nFOCUS', [{ actionId: 'focus_mode', options: { mode: 'auto' } }])
-	button('focus_manual', 'Focus', 'Manual focus', 'MANUAL\\nFOCUS', [
-		{ actionId: 'focus_mode', options: { mode: 'manual' } },
-	])
-	button('focus_one_push', 'Focus', 'One push', 'ONE PUSH\\nFOCUS', [{ actionId: 'focus_one_push', options: {} }])
-	button(
+	key(
+		'zoom_slower',
+		'Zoom & focus',
+		'Zoom speed down',
+		{ text: lines('ZOOM SPD', DOWN) },
+		{
+			down: [act('zoom_speed', { how: 'down', value: 4 })],
+		},
+	)
+	key('zoom_speed_show', 'Zoom & focus', 'Zoom speed (shows it)', { text: lines('ZOOM', 'SPEED', v('zoom_speed')) })
+	key(
+		'zoom_faster',
+		'Zoom & focus',
+		'Zoom speed up',
+		{ text: lines('ZOOM SPD', UP) },
+		{
+			down: [act('zoom_speed', { how: 'up', value: 4 })],
+		},
+	)
+	key(
+		'focus_auto',
+		'Zoom & focus',
+		'Auto focus',
+		{ text: lines('FOCUS', 'AUTO') },
+		{
+			down: [act('focus_mode', { mode: 'auto' })],
+		},
+	)
+	key(
+		'focus_manual',
+		'Zoom & focus',
+		'Manual focus',
+		{ text: lines('FOCUS', 'MANUAL') },
+		{
+			down: [act('focus_mode', { mode: 'manual' })],
+		},
+	)
+	key(
+		'focus_one_push',
+		'Zoom & focus',
+		'Focus once (one push)',
+		{ text: lines('FOCUS', 'ONCE') },
+		{
+			down: [act('focus_one_push')],
+		},
+	)
+	key(
 		'focus_near',
-		'Focus',
-		'Near',
-		'FOCUS\\nNEAR',
-		[{ actionId: 'focus_move', options: { dir: 'near', speed: 3 } }],
-		[{ actionId: 'focus_stop', options: {} }],
+		'Zoom & focus',
+		'Focus near (while held, manual focus)',
+		{ text: lines('FOCUS', 'NEAR') },
+		{
+			down: [act('focus_move', { dir: 'near', speed: 3 })],
+			up: [act('focus_stop')],
+		},
 	)
-	button(
+	key(
 		'focus_far',
-		'Focus',
-		'Far',
-		'FOCUS\\nFAR',
-		[{ actionId: 'focus_move', options: { dir: 'far', speed: 3 } }],
-		[{ actionId: 'focus_stop', options: {} }],
+		'Zoom & focus',
+		'Focus far (while held, manual focus)',
+		{ text: lines('FOCUS', 'FAR') },
+		{
+			down: [act('focus_move', { dir: 'far', speed: 3 })],
+			up: [act('focus_stop')],
+		},
 	)
 
-	for (let n = 1; n <= 12; n++) {
-		button(
+	// --- camera presets ---
+	for (let n = 1; n <= 16; n++) {
+		key(
 			`preset_${n}`,
 			'Presets',
 			`Recall preset ${n}`,
-			`PRESET\\n${n}`,
-			[{ actionId: 'preset_recall', options: { preset: n } }],
-			[],
-			[{ feedbackId: 'last_preset', options: { preset: n } }],
+			{ text: lines('PRESET', n), bg: C.preset },
+			{
+				down: [act('preset_recall', { preset: n })],
+				fb: [fb('last_preset', { preset: n }, { bgcolor: C.presetOn, color: C.text })],
+			},
 		)
 	}
-	for (let n = 1; n <= 12; n++) {
-		button(
+	for (let n = 1; n <= 16; n++) {
+		key(
 			`preset_save_${n}`,
 			'Save presets',
-			`Save preset ${n}`,
-			`SAVE\\n${n}`,
-			[{ actionId: 'preset_save', options: { preset: n } }],
-			[],
-			[],
-			{ bgcolor: combineRgb(90, 30, 0) },
+			`Save the view as preset ${n}`,
+			{
+				text: lines('SAVE', n),
+				bg: C.save,
+				color: C.saveText,
+			},
+			{ down: [act('preset_save', { preset: n })] },
 		)
 	}
 
-	// --- picture: white balance, colour, exposure ---
-	const lit = (state) => [{ feedbackId: 'picture', options: { state } }]
-	const step = (id, category, name, text, what, dir) =>
-		button(id, category, name, text, [{ actionId: 'picture_adjust', options: { what, step: dir } }])
-	const level = (id, category, name, text, what, how, value = 7) =>
-		button(id, category, name, text, [{ actionId: 'picture_level', options: { what, how, value } }])
-	const toggle = (id, category, name, text, what) =>
-		button(
+	// --- TrackXen ---
+	key(
+		'tx_tracking',
+		'TrackXen',
+		'Auto tracking on/off',
+		{ text: lines('AUTO', 'TRACK', 'OFF'), bg: C.tx },
+		{
+			down: [act('tx_tracking', { on: 'toggle' })],
+			fb: [fb('tx_tracking', {}, { bgcolor: C.on, text: lines('AUTO', 'TRACK', 'ON') }), unavailable],
+		},
+	)
+	key(
+		'tx_status',
+		'TrackXen',
+		'Tracking status (shows it)',
+		{ text: v('state'), bg: C.tx, size: '14' },
+		{
+			fb: [
+				fb('tx_state', { state: 'tracking' }, { bgcolor: C.on }),
+				fb('tx_state', { state: 'angle_fixed' }, { bgcolor: C.on }),
+				fb('tx_state', { state: 'searching' }, { bgcolor: C.warn }),
+				fb('tx_state', { state: 'no_target' }, { bgcolor: C.warn }),
+				fb('tx_state', { state: 'lost' }, { bgcolor: C.lost }),
+				fb('tx_state', { state: 'no_video' }, { bgcolor: C.lost }),
+				unavailable,
+			],
+		},
+	)
+	key(
+		'tx_target',
+		'TrackXen',
+		'Target number (shows it)',
+		{ text: lines('TARGET', v('target')), bg: C.tx },
+		{
+			fb: [unavailable],
+		},
+	)
+	key(
+		'tx_clear_target',
+		'TrackXen',
+		'Let go of the target',
+		{ text: lines('CLEAR', 'TARGET'), bg: C.tx },
+		{
+			down: [act('tx_clear_target')],
+			fb: [unavailable],
+		},
+	)
+	key(
+		'tx_on_air',
+		'TrackXen',
+		'On air on/off (calm moves)',
+		{ text: lines('ON AIR', 'OFF'), bg: C.tx },
+		{
+			down: [act('tx_on_air', { on: 'toggle' })],
+			fb: [fb('tx_on_air', {}, { bgcolor: C.air, text: lines('ON AIR', 'ON') }), unavailable],
+		},
+	)
+	key(
+		'tx_on_air_auto',
+		'TrackXen',
+		'On air follows vMix tally',
+		{ text: lines('ON AIR', 'VMIX'), bg: C.tx },
+		{
+			down: [act('tx_on_air', { on: 'auto' })],
+			fb: [unavailable],
+		},
+	)
+	key(
+		'tx_audio_follow',
+		'TrackXen',
+		'Audio follow on/off',
+		{ text: lines('AUDIO', 'OFF'), bg: C.tx },
+		{
+			down: [act('tx_audio_follow', { on: 'toggle' })],
+			fb: [fb('tx_audio_follow', {}, { bgcolor: C.on, text: lines('AUDIO', 'ON') }), unavailable],
+		},
+	)
+	key(
+		'tx_view_initial',
+		'TrackXen',
+		"Go to the camera's home position",
+		{ text: lines('GO TO', 'HOME'), bg: C.tx },
+		{
+			down: [act('tx_view_initial')],
+			fb: [unavailable],
+		},
+	)
+	key(
+		'tx_position',
+		'TrackXen',
+		'Pan, tilt and zoom (shows them)',
+		{
+			text: lines(`P ${v('pan')}`, `T ${v('tilt')}`, `Z ${v('zoom')}`),
+			bg: C.tx,
+			size: '14',
+		},
+		{ fb: [unavailable] },
+	)
+	key(
+		'tx_stop_all',
+		'TrackXen',
+		'STOP ALL (every camera)',
+		{ text: lines('STOP', 'ALL'), bg: C.stop, size: '24' },
+		{
+			down: [act('tx_stop_all')],
+		},
+	)
+
+	for (let n = 1; n <= 5; n++) {
+		key(
+			`tx_app_settings_${n}`,
+			'TrackXen: profiles',
+			`Profile ${n} (shows its name)`,
+			{
+				text: lines('PROFILE', `${n}`, v(`app_settings_name_${n}`)),
+				bg: C.profile,
+				size: '14',
+			},
+			{
+				down: [act('tx_app_settings', { slot: n })],
+				fb: [fb('tx_app_settings', { slot: n }, { bgcolor: C.profileOn, color: C.text }), unavailable],
+			},
+		)
+	}
+	key(
+		'tx_app_settings_now',
+		'TrackXen: profiles',
+		'Profile in use (shows it)',
+		{
+			text: lines('PROFILE', v('app_settings_name')),
+			bg: C.profile,
+			size: '14',
+		},
+		{ fb: [unavailable] },
+	)
+
+	key(
+		'tx_loop',
+		'TrackXen: loop',
+		'Loop: start / stop',
+		{ text: lines('LOOP', '►'), bg: C.loop },
+		{
+			down: [act('tx_loop', { what: 'toggle' })],
+			fb: [fb('tx_loop', {}, { bgcolor: C.loopOn, text: lines('LOOP', '■ STOP') }), unavailable],
+		},
+	)
+	key(
+		'tx_loop_ab',
+		'TrackXen: loop',
+		'Loop: once forward (A → B → C → D)',
+		{
+			text: lines('ONCE', 'A → D'),
+			bg: C.loop,
+		},
+		{ down: [act('tx_loop', { what: 'ab' })], fb: [fb('tx_loop', {}, { bgcolor: C.loopOn }), unavailable] },
+	)
+	key(
+		'tx_loop_ba',
+		'TrackXen: loop',
+		'Loop: once back (D → C → B → A)',
+		{
+			text: lines('ONCE', 'D → A'),
+			bg: C.loop,
+		},
+		{ down: [act('tx_loop', { what: 'ba' })], fb: [fb('tx_loop', {}, { bgcolor: C.loopOn }), unavailable] },
+	)
+	key(
+		'tx_loop_status',
+		'TrackXen: loop',
+		'Loop status (shows it)',
+		{ text: lines('LOOP', v('loop')), bg: C.loop, size: '14' },
+		{
+			fb: [fb('tx_loop', {}, { bgcolor: C.loopOn }), unavailable],
+		},
+	)
+
+	// --- picture: white balance, colour, exposure, picture ---
+	const lit = (state, text) => fb('picture', { state }, { bgcolor: C.on, color: C.text, ...(text ? { text } : {}) })
+	const adjust = (id, category, name, text, what, step, bg) =>
+		key(id, category, name, { text, bg }, { down: [act('picture_adjust', { what, step })] })
+	const level = (id, category, name, text, what, how, bg) =>
+		key(id, category, name, { text, bg }, { down: [act('picture_level', { what, how, value: 7 })] })
+	/** A switch: OFF / ON on the key once it was set from here. */
+	const toggle = (id, category, name, label, what, bg) =>
+		key(
 			id,
 			category,
 			name,
-			text,
-			[{ actionId: 'picture_switch', options: { what, on: 'toggle' } }],
-			[],
-			lit(`${what}=on`),
+			{ text: label, bg },
+			{
+				down: [act('picture_switch', { what, on: 'toggle' })],
+				fb: [
+					lit(`${what}=on`, lines(label, 'ON')),
+					fb('picture', { state: `${what}=off` }, { bgcolor: bg, color: C.text, text: lines(label, 'OFF') }),
+				],
+			},
 		)
 
 	const WB_TEXT = {
 		0x00: 'AUTO',
 		0x01: 'INDOOR',
 		0x02: 'OUTDOOR',
-		0x03: 'ONE PUSH\\nMODE',
+		0x03: 'ONE PUSH',
 		0x04: 'ATW',
 		0x05: 'MANUAL',
-		0x20: 'KELVIN\\nMODE',
+		0x20: 'KELVIN',
 	}
 	for (const c of WHITE_BALANCE) {
-		button(
+		key(
 			`wb_${c.id}`,
 			'White balance',
 			`White balance: ${c.label}`,
-			`WB\\n${WB_TEXT[c.id]}`,
-			[{ actionId: 'white_balance', options: { mode: c.id } }],
-			[],
-			lit(`wb=${c.id}`),
+			{ text: lines('WB', WB_TEXT[c.id]), bg: C.wb },
+			{
+				down: [act('white_balance', { mode: c.id })],
+				fb: [lit(`wb=${c.id}`)],
+			},
 		)
 	}
-	button(
+	key(
 		'wb_trigger',
 		'White balance',
-		'One push now',
-		'WB\\nONE PUSH\\nNOW',
-		[{ actionId: 'white_balance_trigger', options: {} }],
-		[],
-		[],
-		{ bgcolor: combineRgb(90, 70, 0) },
+		'One push now (in One push mode)',
+		{
+			text: lines('ONE PUSH', 'NOW'),
+			bg: C.warn,
+		},
+		{ down: [act('white_balance_trigger')] },
 	)
 	for (const k of [3200, 4300, 5600, 6500]) {
-		button(`wb_kelvin_${k}`, 'White balance', `Colour temperature ${k} K`, `${k} K`, [
-			{ actionId: 'colour_temperature', options: { kelvin: k } },
-		])
+		key(
+			`wb_kelvin_${k}`,
+			'White balance',
+			`Colour temperature ${k} K`,
+			{ text: `${k} K`, bg: C.wb },
+			{
+				down: [act('colour_temperature', { kelvin: k })],
+			},
+		)
 	}
-	step('wb_temp_up', 'White balance', 'Colour temperature up', 'KELVIN\\n+', 'colour_temperature', 0x02)
-	step('wb_temp_down', 'White balance', 'Colour temperature down', 'KELVIN\\n-', 'colour_temperature', 0x03)
-	step('wb_red_up', 'White balance', 'Red gain up (Manual)', 'RED\\n+', 'red_gain', 0x02)
-	step('wb_red_down', 'White balance', 'Red gain down (Manual)', 'RED\\n-', 'red_gain', 0x03)
-	step('wb_red_reset', 'White balance', 'Red gain reset', 'RED\\nRESET', 'red_gain', 0x00)
-	step('wb_blue_up', 'White balance', 'Blue gain up (Manual)', 'BLUE\\n+', 'blue_gain', 0x02)
-	step('wb_blue_down', 'White balance', 'Blue gain down (Manual)', 'BLUE\\n-', 'blue_gain', 0x03)
-	step('wb_blue_reset', 'White balance', 'Blue gain reset', 'BLUE\\nRESET', 'blue_gain', 0x00)
+	adjust(
+		'wb_temp_down',
+		'White balance',
+		'Colour temperature down',
+		lines('KELVIN', DOWN),
+		'colour_temperature',
+		0x03,
+		C.wb,
+	)
+	adjust('wb_temp_up', 'White balance', 'Colour temperature up', lines('KELVIN', UP), 'colour_temperature', 0x02, C.wb)
+	adjust('wb_red_down', 'White balance', 'Red gain down (WB Manual)', lines('RED', DOWN), 'red_gain', 0x03, C.wb)
+	adjust('wb_red_up', 'White balance', 'Red gain up (WB Manual)', lines('RED', UP), 'red_gain', 0x02, C.wb)
+	adjust('wb_red_reset', 'White balance', 'Red gain to the default', lines('RED', 'RESET'), 'red_gain', 0x00, C.wb)
+	adjust('wb_blue_down', 'White balance', 'Blue gain down (WB Manual)', lines('BLUE', DOWN), 'blue_gain', 0x03, C.wb)
+	adjust('wb_blue_up', 'White balance', 'Blue gain up (WB Manual)', lines('BLUE', UP), 'blue_gain', 0x02, C.wb)
+	adjust('wb_blue_reset', 'White balance', 'Blue gain to the default', lines('BLUE', 'RESET'), 'blue_gain', 0x00, C.wb)
+	key('wb_show', 'White balance', 'White balance mode (shows it)', {
+		text: lines('WB', v('white_balance')),
+		bg: C.wb,
+		size: '14',
+	})
 
-	const LEVEL_TEXT = { saturation: 'SAT', hue: 'HUE', picture_brightness: 'BRIGHT', contrast: 'CONTR' }
+	const LEVEL_TEXT = { saturation: 'SAT', hue: 'HUE', picture_brightness: 'BRIGHT', contrast: 'CONTRAST' }
 	for (const [id, l] of Object.entries(LEVELS)) {
 		const t = LEVEL_TEXT[id]
-		level(`${id}_up`, 'Colour', `${l.label} up`, `${t} +\\n${v(id)}`, id, 'up')
-		level(`${id}_down`, 'Colour', `${l.label} down`, `${t} -\\n${v(id)}`, id, 'down')
-		level(`${id}_default`, 'Colour', `${l.label} to the camera default`, `${t}\\nDEFAULT`, id, 'default')
+		level(`${id}_down`, 'Colour', `${l.label} down`, lines(t, DOWN, v(id)), id, 'down', C.colour)
+		level(`${id}_up`, 'Colour', `${l.label} up`, lines(t, UP, v(id)), id, 'up', C.colour)
+		level(`${id}_default`, 'Colour', `${l.label} to the camera default`, lines(t, 'DEFAULT'), id, 'default', C.colour)
 	}
-	toggle('black_and_white', 'Colour', 'Black and white on/off', 'B&W', 'black_and_white')
+	toggle('black_and_white', 'Colour', 'Black and white on/off', 'B&W', 'black_and_white', C.colour)
 
+	const AE_TEXT = { 0x00: 'AUTO', 0x03: 'MANUAL', 0x0a: 'SHUTTER', 0x0b: 'IRIS', 0x0d: 'BRIGHT' }
 	for (const c of EXPOSURE_MODES) {
-		button(
+		key(
 			`ae_${c.id}`,
 			'Exposure',
 			`Exposure: ${c.label}`,
-			`EXPOSURE\\n${c.label.toUpperCase()}`,
-			[{ actionId: 'exposure_mode', options: { mode: c.id } }],
-			[],
-			lit(`ae=${c.id}`),
+			{ text: lines('EXP', AE_TEXT[c.id]), bg: C.exposure },
+			{
+				down: [act('exposure_mode', { mode: c.id })],
+				fb: [lit(`ae=${c.id}`)],
+			},
 		)
 	}
 	for (const [what, text] of [
@@ -944,165 +1308,160 @@ function presets(self, base) {
 		['brightness', 'BRIGHT'],
 		['exposure_compensation', 'EXP COMP'],
 	]) {
-		step(`${what}_up`, 'Exposure', `${ADJUST[what].label} up`, `${text}\\n+`, what, 0x02)
-		step(`${what}_down`, 'Exposure', `${ADJUST[what].label} down`, `${text}\\n-`, what, 0x03)
+		adjust(`${what}_down`, 'Exposure', `${ADJUST[what].label} down`, lines(text, DOWN), what, 0x03, C.exposure)
+		adjust(`${what}_up`, 'Exposure', `${ADJUST[what].label} up`, lines(text, UP), what, 0x02, C.exposure)
 	}
 	toggle(
 		'exposure_compensation',
 		'Exposure',
 		'Exposure compensation on/off',
-		'EXP COMP\\nON/OFF',
+		'EXP COMP',
 		'exposure_compensation',
+		C.exposure,
 	)
-	toggle('backlight', 'Exposure', 'Backlight compensation on/off', 'BACK\\nLIGHT', 'backlight')
+	toggle('backlight', 'Exposure', 'Backlight compensation on/off', lines('BACK', 'LIGHT'), 'backlight', C.exposure)
+	key('ae_show', 'Exposure', 'Exposure mode (shows it)', {
+		text: lines('EXP MODE', v('exposure_mode')),
+		bg: C.exposure,
+		size: '14',
+	})
 
-	toggle('sharpness_auto', 'Picture', 'Auto sharpness on/off', 'AUTO\\nSHARP', 'sharpness_auto')
-	step('sharpness_up', 'Picture', 'Sharpness up', 'SHARP\\n+', 'sharpness', 0x02)
-	step('sharpness_down', 'Picture', 'Sharpness down', 'SHARP\\n-', 'sharpness', 0x03)
-	step('wdr_up', 'Picture', 'WDR strength up', 'WDR\\n+', 'wdr', 0x02)
-	step('wdr_down', 'Picture', 'WDR strength down', 'WDR\\n-', 'wdr', 0x03)
+	toggle('sharpness_auto', 'Picture', 'Auto sharpness on/off', lines('AUTO', 'SHARP'), 'sharpness_auto', C.picture)
+	adjust('sharpness_down', 'Picture', 'Sharpness down', lines('SHARP', DOWN), 'sharpness', 0x03, C.picture)
+	adjust('sharpness_up', 'Picture', 'Sharpness up', lines('SHARP', UP), 'sharpness', 0x02, C.picture)
+	adjust('wdr_down', 'Picture', 'WDR strength down', lines('WDR', DOWN), 'wdr', 0x03, C.picture)
+	adjust('wdr_up', 'Picture', 'WDR strength up', lines('WDR', UP), 'wdr', 0x02, C.picture)
 	for (const c of NOISE_LEVELS) {
-		button(
+		key(
 			`noise_${c.id}`,
 			'Picture',
 			`Noise reduction: ${c.label}`,
-			`NOISE\\n${c.label.toUpperCase()}`,
-			[{ actionId: 'noise_reduction', options: { level: c.id } }],
-			[],
-			lit(`noise=${c.id}`),
+			{ text: lines('NOISE', c.label.toUpperCase()), bg: C.picture },
+			{
+				down: [act('noise_reduction', { level: c.id })],
+				fb: [lit(`noise=${c.id}`)],
+			},
 		)
 	}
 	for (const c of FLICKER) {
-		button(
+		key(
 			`flicker_${c.id}`,
 			'Picture',
 			`Anti-flicker: ${c.label}`,
-			`FLICKER\\n${c.label.toUpperCase()}`,
-			[{ actionId: 'flicker', options: { mode: c.id } }],
-			[],
-			lit(`flicker=${c.id}`),
+			{ text: lines('FLICKER', c.label.toUpperCase()), bg: C.picture },
+			{
+				down: [act('flicker', { mode: c.id })],
+				fb: [lit(`flicker=${c.id}`)],
+			},
 		)
 	}
-	toggle('mirror', 'Picture', 'Mirror on/off', 'MIRROR', 'mirror')
-	toggle('flip', 'Picture', 'Flip (upside down) on/off', 'FLIP', 'flip')
+	toggle('mirror', 'Picture', 'Mirror (left-right) on/off', 'MIRROR', 'mirror', C.picture)
+	toggle('flip', 'Picture', 'Flip (upside down, ceiling mount) on/off', 'FLIP', 'flip', C.picture)
 
-	button('power_on', 'Camera', 'Power on', 'POWER\\nON', [{ actionId: 'power', options: { power: 'on' } }])
-	button('power_standby', 'Camera', 'Standby', 'STANDBY', [{ actionId: 'power', options: { power: 'standby' } }])
-	button(
+	// --- dials (Stream Deck +): turn to change, press for the default ---
+	const DIAL = 'Dials (Stream Deck +)'
+	const dial = (id, name, text, left, right, press = []) =>
+		key(id, DIAL, name, { text, bg: C.dial, size: '14' }, { down: press, left, right })
+	dial(
+		'dial_pt_speed',
+		'Dial: pan/tilt speed',
+		lines('P/T', 'SPEED', v('pt_speed')),
+		[act('pt_speed', { how: 'down', value: 6 })],
+		[act('pt_speed', { how: 'up', value: 6 })],
+		[act('pt_speed', { how: 'set', value: 6 })],
+	)
+	dial(
+		'dial_zoom_speed',
+		'Dial: zoom speed',
+		lines('ZOOM SPEED', v('zoom_speed')),
+		[act('zoom_speed', { how: 'down', value: 4 })],
+		[act('zoom_speed', { how: 'up', value: 4 })],
+		[act('zoom_speed', { how: 'set', value: 4 })],
+	)
+	// a short zoom or focus move per click: the stop follows 150 ms later
+	dial(
+		'dial_zoom',
+		'Dial: zoom (a little per click)',
+		lines('ZOOM', '◄ OUT  IN ►'),
+		[act('zoom_move', { dir: 'out', speed: 3 }), act('zoom_stop', {}, 150)],
+		[act('zoom_move', { dir: 'in', speed: 3 }), act('zoom_stop', {}, 150)],
+		[act('zoom_stop')],
+	)
+	dial(
+		'dial_focus',
+		'Dial: focus (manual focus; press for one push)',
+		lines('FOCUS', '◄ NEAR  FAR ►'),
+		[act('focus_move', { dir: 'near', speed: 2 }), act('focus_stop', {}, 150)],
+		[act('focus_move', { dir: 'far', speed: 2 }), act('focus_stop', {}, 150)],
+		[act('focus_one_push')],
+	)
+	for (const [what, text] of [
+		['colour_temperature', 'KELVIN'],
+		['red_gain', 'RED GAIN'],
+		['blue_gain', 'BLUE GAIN'],
+		['iris', 'IRIS'],
+		['shutter', 'SHUTTER'],
+		['gain', 'GAIN'],
+		['exposure_compensation', 'EXP COMP'],
+		['sharpness', 'SHARPNESS'],
+	]) {
+		dial(
+			`dial_${what}`,
+			`Dial: ${ADJUST[what].label.toLowerCase()} (press: default)`,
+			lines(text, `${DOWN}  ${UP}`),
+			[act('picture_adjust', { what, step: 0x03 })],
+			[act('picture_adjust', { what, step: 0x02 })],
+			[act('picture_adjust', { what, step: 0x00 })],
+		)
+	}
+	for (const [id, l] of Object.entries(LEVELS)) {
+		dial(
+			`dial_${id}`,
+			`Dial: ${l.label.toLowerCase()} (press: default)`,
+			lines(LEVEL_TEXT[id], v(id)),
+			[act('picture_level', { what: id, how: 'down', value: 7 })],
+			[act('picture_level', { what: id, how: 'up', value: 7 })],
+			[act('picture_level', { what: id, how: 'default', value: 7 })],
+		)
+	}
+
+	// --- the camera itself ---
+	key(
+		'power_on',
+		'Camera',
+		'Power on',
+		{ text: lines('POWER', 'ON'), bg: C.camera },
+		{
+			down: [act('power', { power: 'on' })],
+		},
+	)
+	key(
+		'power_standby',
+		'Camera',
+		'Standby',
+		{ text: 'STANDBY', bg: C.camera },
+		{
+			down: [act('power', { power: 'standby' })],
+		},
+	)
+	key(
 		'camera_status',
 		'Camera',
-		'Camera status',
-		`CAMERA\\n${v('camera')}`,
-		[],
-		[],
-		[{ feedbackId: 'camera_silent', options: {} }],
+		'Camera answering? (shows it)',
+		{ text: lines('CAMERA', v('camera')), bg: C.camera, size: '14' },
+		{
+			fb: [fb('camera_silent', {}, { bgcolor: C.lost, color: C.text })],
+		},
 	)
-
-	button(
-		'tx_tracking',
-		'TrackXen',
-		'Auto tracking on/off',
-		'AUTO\\nTRACKING',
-		[{ actionId: 'tx_tracking', options: { on: 'toggle' } }],
-		[],
-		[{ feedbackId: 'tx_tracking', options: {} }, unavailable],
+	key(
+		'trackxen_status',
+		'Camera',
+		'TrackXen linked? (shows it)',
+		{ text: v('trackxen'), bg: C.camera, size: '14' },
+		{
+			fb: [fb('trackxen_linked', {}, { bgcolor: C.tx, color: C.text })],
+		},
 	)
-	button(
-		'tx_status',
-		'TrackXen',
-		'Tracking status',
-		v('state'),
-		[],
-		[],
-		[
-			{ feedbackId: 'tx_state', options: { state: 'tracking' }, style: { bgcolor: combineRgb(0, 140, 50) } },
-			{ feedbackId: 'tx_state', options: { state: 'angle_fixed' }, style: { bgcolor: combineRgb(0, 140, 50) } },
-			{ feedbackId: 'tx_state', options: { state: 'searching' }, style: { bgcolor: combineRgb(200, 120, 0) } },
-			{ feedbackId: 'tx_state', options: { state: 'no_target' }, style: { bgcolor: combineRgb(200, 120, 0) } },
-			{ feedbackId: 'tx_state', options: { state: 'lost' }, style: { bgcolor: combineRgb(170, 0, 0) } },
-			{ feedbackId: 'tx_state', options: { state: 'no_video' }, style: { bgcolor: combineRgb(170, 0, 0) } },
-			unavailable,
-		],
-		{ size: '14' },
-	)
-	for (let n = 1; n <= 5; n++) {
-		button(
-			`tx_app_settings_${n}`,
-			'TrackXen',
-			`Profile ${n}`,
-			v(`app_settings_name_${n}`),
-			[{ actionId: 'tx_app_settings', options: { slot: n } }],
-			[],
-			[{ feedbackId: 'tx_app_settings', options: { slot: n } }, unavailable],
-			{ size: '14', bgcolor: grey },
-		)
-	}
-	button(
-		'tx_clear_target',
-		'TrackXen',
-		'Let go of the target',
-		'CLEAR\\nTARGET',
-		[{ actionId: 'tx_clear_target', options: {} }],
-		[],
-		[unavailable],
-	)
-	button(
-		'tx_view_initial',
-		'TrackXen',
-		'Go to the home position',
-		'GO\\nHOME',
-		[{ actionId: 'tx_view_initial', options: {} }],
-		[],
-		[unavailable],
-	)
-	button(
-		'tx_on_air',
-		'TrackXen',
-		'On Air on',
-		'ON AIR',
-		[{ actionId: 'tx_on_air', options: { on: 'on' } }],
-		[],
-		[{ feedbackId: 'tx_on_air', options: {} }, unavailable],
-	)
-	button(
-		'tx_on_air_auto',
-		'TrackXen',
-		'On Air follows vMix',
-		'ON AIR\\nVMIX',
-		[{ actionId: 'tx_on_air', options: { on: 'auto' } }],
-		[],
-		[unavailable],
-	)
-	button(
-		'tx_loop',
-		'TrackXen',
-		'Loop: start / stop',
-		'LOOP',
-		[{ actionId: 'tx_loop', options: { what: 'toggle' } }],
-		[],
-		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
-	)
-	button(
-		'tx_loop_ab',
-		'TrackXen',
-		'Loop: once forward (A → B → C → D)',
-		'ONCE\\nFORWARD',
-		[{ actionId: 'tx_loop', options: { what: 'ab' } }],
-		[],
-		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
-	)
-	button(
-		'tx_loop_ba',
-		'TrackXen',
-		'Loop: once back (D → C → B → A)',
-		'ONCE\\nBACK',
-		[{ actionId: 'tx_loop', options: { what: 'ba' } }],
-		[],
-		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
-	)
-	button('tx_stop_all', 'TrackXen', 'STOP ALL', 'STOP\\nALL', [{ actionId: 'tx_stop_all', options: {} }], [], [], {
-		bgcolor: combineRgb(200, 0, 0),
-	})
 	return out
 }
 

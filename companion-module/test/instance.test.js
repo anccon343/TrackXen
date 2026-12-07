@@ -65,24 +65,57 @@ test('every ready-made button uses actions and feedbacks that exist, with their 
 	try {
 		const { actionDefs, feedbackDefs, presetDefs, variableDefs } = instance
 		const variableIds = new Set(variableDefs.map((v) => v.variableId))
-		assert.ok(Object.keys(presetDefs).length > 40)
+		assert.ok(Object.keys(presetDefs).length > 150)
+		const categories = [...new Set(Object.values(presetDefs).map((p) => p.category))]
+		assert.deepEqual(categories, [
+			'Pan/Tilt',
+			'Zoom & focus',
+			'Presets',
+			'Save presets',
+			'TrackXen',
+			'TrackXen: profiles',
+			'TrackXen: loop',
+			'White balance',
+			'Colour',
+			'Exposure',
+			'Picture',
+			'Dials (Stream Deck +)',
+			'Camera',
+		])
 		for (const [id, preset] of Object.entries(presetDefs)) {
 			assert.equal(preset.type, 'button', id)
 			for (const step of preset.steps) {
-				for (const a of [...step.down, ...step.up]) {
+				const turns = [...(step.rotate_left || []), ...(step.rotate_right || [])]
+				assert.equal(turns.length > 0, Boolean(preset.options && preset.options.rotaryActions), `${id}: dial`)
+				for (const a of [...step.down, ...step.up, ...turns]) {
 					const def = actionDefs[a.actionId]
 					assert.ok(def, `${id}: action ${a.actionId}`)
-					for (const key of Object.keys(a.options)) {
-						assert.ok(
-							def.options.some((o) => o.id === key),
-							`${id}: ${a.actionId} option ${key}`,
-						)
+					for (const [key, value] of Object.entries(a.options)) {
+						const option = def.options.find((o) => o.id === key)
+						assert.ok(option, `${id}: ${a.actionId} option ${key}`)
+						if (option.choices) {
+							assert.ok(
+								option.choices.some((c) => c.id === value),
+								`${id}: ${a.actionId} ${key} = ${value}`,
+							)
+						}
 					}
 				}
 			}
 			for (const f of preset.feedbacks) {
 				const def = feedbackDefs[f.feedbackId]
 				assert.ok(def, `${id}: feedback ${f.feedbackId}`)
+				// a dragged key gets no default style: the preset carries it
+				assert.ok(f.style && Object.keys(f.style).length, `${id}: ${f.feedbackId} has a style`)
+				for (const [key, value] of Object.entries(f.options)) {
+					const option = def.options.find((o) => o.id === key)
+					if (option && option.choices) {
+						assert.ok(
+							option.choices.some((c) => c.id === value),
+							`${id}: ${f.feedbackId} ${key} = ${value}`,
+						)
+					}
+				}
 				for (const key of Object.keys(f.options)) {
 					assert.ok(
 						def.options.some((o) => o.id === key),
@@ -93,6 +126,14 @@ test('every ready-made button uses actions and feedbacks that exist, with their 
 			for (const [, name] of String(preset.style.text).matchAll(/\$\(cam1:(\w+)\)/g)) {
 				assert.ok(variableIds.has(name), `${id}: variable ${name}`)
 			}
+			// neat keys: at most three short lines (a dial's strip is wider)
+			const textLines = String(preset.style.text).split('\\n')
+			const width = preset.options && preset.options.rotaryActions ? 14 : 8
+			assert.ok(textLines.length <= 3, `${id}: ${textLines.length} lines`)
+			for (const line of textLines) {
+				if (!line.includes('$(')) assert.ok(line.length <= width, `${id}: "${line}" is long`)
+			}
+			assert.ok(preset.style.bgcolor !== undefined && preset.style.color !== undefined, `${id}: colours`)
 		}
 		for (const [id, def] of Object.entries({ ...actionDefs, ...feedbackDefs })) {
 			assert.equal(typeof def.callback, 'function', id)
@@ -128,6 +169,8 @@ test('without TrackXen: the camera buttons work, the TrackXen ones only say why 
 		action('pt_stop')
 		action('pt_speed', { how: 'up', value: 6 })
 		assert.equal(instance.variables.pt_speed, '7')
+		assert.equal(feedback('speed_is', { what: 'pt', value: 7 }), true)
+		assert.equal(feedback('speed_is', { what: 'zoom', value: 7 }), false)
 		action('zoom_move', { dir: 'out', speed: 8 })
 		action('zoom_stop')
 		action('preset_recall', { preset: 4 })

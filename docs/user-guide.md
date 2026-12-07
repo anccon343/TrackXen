@@ -338,8 +338,9 @@ firmware too (it needs no BirdDog REST API).
    - **TrackXen PC address**: the TrackXen PC, for example `192.168.1.5`. Leave it empty to use the
      camera without TrackXen.
    - **TrackXen's PIN**: only if the PIN is on (section 9).
-4. Drag ready-made buttons from the connection's **Presets**: arrows, zoom, focus, camera presets 1-12
-   (and saving them), power, the picture (White balance, Colour, Exposure, Picture: kelvin, red/blue
+4. Drag ready-made buttons from the connection's **Presets** (one look throughout: a tint per category,
+   ON/OFF in words, lit when on): arrows as a pad, speeds, zoom, focus, camera presets 1-16 (and saving
+   them), power, Stream Deck + dials, the picture (White balance, Colour, Exposure, Picture: kelvin, red/blue
    gain, saturation, hue, brightness, contrast, iris, shutter, gain, sharpness, noise reduction, WDR,
    anti-flicker, mirror, flip...), and the TrackXen buttons (Auto tracking, status, Profiles 1-5, the loop, the
    target, the home position, On air, STOP ALL).

@@ -27,9 +27,25 @@ Add one connection per camera.
 
 ### Buttons
 
-The ready-made buttons (Presets) have everything set up: arrows, zoom, focus, camera presets 1-12 (and
-saving them), speed, power, and the TrackXen buttons. A TrackXen button is greyed out while TrackXen
-isn't running.
+The ready-made buttons (Presets) have everything set up; drag them onto the page. They share one look:
+dark keys with a tint per category, short capital labels, and a key that switches something says so in
+words and lights up when on (green: on or selected, blue: a preset or the loop, orange: the profile in
+use, red: on air and STOP).
+
+- **Pan/Tilt**: the arrows as a pad around HOME, STOP, speed down / the speed / up, Slow / Medium / Fast.
+- **Zoom & focus**: zoom in/out, zoom speed, auto / manual / one push focus, near / far.
+- **Presets** 1-16 (the last recalled one lights up) and **Save presets** 1-16.
+- **TrackXen**: Auto tracking ON/OFF, the tracking status, the target, Clear target, On air ON/OFF and
+  On air from vMix, Audio follow ON/OFF, Go to home, pan/tilt/zoom, STOP ALL.
+  **TrackXen: profiles**: Profiles 1-5 with their names, and the one in use.
+  **TrackXen: loop**: start/stop, once A → D / D → A, the loop's status.
+- **White balance**, **Colour**, **Exposure**, **Picture** (below).
+- **Dials (Stream Deck +)**: turn to change, press for the default: pan/tilt and zoom speed, zoom and
+  focus a little per click, kelvin, red/blue gain, iris, shutter, gain, exposure compensation, sharpness,
+  saturation, hue, brightness, contrast.
+- **Camera**: power on, standby, whether the camera answers and whether TrackXen has it.
+
+A TrackXen key is greyed out while TrackXen isn't running.
 
 Move buttons (pan/tilt, zoom, focus) move while held: in a button of your own, put the move action on
 press and the matching stop action on release.

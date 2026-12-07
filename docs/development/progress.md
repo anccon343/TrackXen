@@ -1358,6 +1358,13 @@ path at 40 degrees in 8 s; arriving within 0.2 degrees; in the simulator over VI
   online; the P400 speaks the same Sony set). The module doesn't read settings back: mode buttons light
   for the last one sent from there, and the direct-only levels step from the last value sent. 27 module
   tests.
+- **Companion keys, one look (module 1.2.0):** 164 ready-made keys in 13 categories: dark keys with a tint
+  per category, capital labels of at most three lines of eight characters, switches that say ON/OFF and
+  light up (green on, blue preset/loop, orange profile, red on air/stop), values on the keys. Each
+  boolean feedback carries its style in the preset (a dragged key gets no default style). New: the arrow
+  pad around HOME, Slow/Medium/Fast speeds, Presets 1-16, Audio follow, On air toggle, target,
+  position and status keys, Stream Deck + dials (speeds, zoom/focus nudges, picture values). The preset
+  test checks every action option and choice, the feedback styles and the label lengths.
 
 ## Audits
 
