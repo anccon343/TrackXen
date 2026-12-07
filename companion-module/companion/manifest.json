@@ -1,0 +1,26 @@
+{
+	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+	"id": "trackxen-ptz",
+	"name": "trackxen-ptz",
+	"shortname": "TrackXen PTZ",
+	"description": "PTZ cameras over VISCA (BirdDog P400, PTZOptics, Sony), with TrackXen's automatic tracking when it runs",
+	"version": "0.0.0",
+	"license": "AGPL-3.0-or-later",
+	"repository": "git+https://github.com/anccon343/TrackXen.git",
+	"bugs": "https://github.com/anccon343/TrackXen/issues",
+	"maintainers": [
+		{
+			"name": "TrackXen"
+		}
+	],
+	"legacyIds": [],
+	"runtime": {
+		"type": "node18",
+		"api": "nodejs-ipc",
+		"apiVersion": "0.0.0",
+		"entrypoint": "../src/main.js"
+	},
+	"manufacturer": "TrackXen",
+	"products": ["PTZ camera (VISCA over IP)", "BirdDog P400", "PTZOptics G2"],
+	"keywords": ["PTZ", "VISCA", "BirdDog", "PTZOptics", "tracking", "camera"]
+}

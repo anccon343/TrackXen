@@ -67,6 +67,9 @@ class StubApp:
             raise ZeroDivisionError("float division by zero")
         return {"cameras": []}
 
+    def companion_status(self):
+        return {"app": "TrackXen", "cameras": [{"id": "cam1", "host": "192.168.1.60"}]}
+
     async def command(self, cmd):
         self.ran.append(cmd)
         return {"ok": True}
@@ -367,3 +370,15 @@ def test_a_new_vision_worker_is_given_the_registration_under_way(tmp_path):
     app.sessions = {}  # the camera was removed with the settings that restarted the worker
     app.faces.worker_started()
     assert not app.faces.captures
+
+
+# --- the Companion module ------------------------------------------------------------------------
+
+
+def test_the_companion_status_follows_the_pin_rule_like_the_rest_of_the_api(tmp_path):
+    client, _, guard = server(tmp_path)
+    assert client.get("/api/companion").json()["cameras"][0]["host"] == "192.168.1.60"  # no PIN set
+    guard.set_pin("1234")
+    assert client.get("/api/companion").status_code == 401
+    assert client.get("/api/companion", headers={"X-TrackXen-PIN": "1234"}).status_code == 200
+    assert client.post("/api/command", json={"type": "stop_all"}, headers={"X-TrackXen-PIN": "1234"}).json()["ok"]

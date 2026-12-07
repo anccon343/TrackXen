@@ -1112,6 +1112,30 @@ the browser with the simulator.
   notices stay in `LICENSE-NOTICE.txt`. No credentials, addresses or third-party reference material are
   in the repository.
 
+## 2026-12-07: a Companion module of TrackXen's own
+
+BirdDog P400s on older firmware don't work with Companion's BirdDog module, and
+Companion's Sony VISCA module times out and gets stuck with them. The **TrackXen PTZ** module
+(`companion-module/`) runs a camera over VISCA by itself, and brings TrackXen's buttons alive when
+TrackXen runs.
+
+- **VISCA that keeps going:** every command is sent at once; an unacknowledged one is sent again
+  (moves twice after 250 ms, stops three times after 150 ms); a newer command on the same axis
+  replaces an older one still waiting, so a lost move is never sent after its stop; "buffer full" is
+  tried again after 100 ms. A power inquiry every 2 s gives the connection's status. Closing the
+  connection while a button is held still sends the stop.
+- **With TrackXen:** the module asks `GET /api/companion` (new, light: each camera's address, tracking
+  status, App Settings, on air, pose) every second and finds its camera by address. While linked,
+  moves and presets go through TrackXen's `manual` and `preset` commands (smoothed, manual-operation
+  rules, Camera Preset Link). The way is chosen when a move starts; if TrackXen goes away during it, the
+  move goes on directly. The `/api/companion` endpoint follows the PIN rule like the rest of the API.
+- **Buttons:** 27 actions, 9 feedbacks, 19 variables and 60 ready-made buttons; TrackXen buttons are
+  greyed out while it isn't running.
+- **Tests:** 25 module tests with a fake camera and a fake TrackXen (`yarn test`); the definitions
+  type-check against `@companion-module/base`; the built package was run as Companion runs it (a child
+  process over IPC) and its buttons drove the fake camera and TrackXen. TrackXen: tests for
+  `/api/companion` (`test_app.py`, `test_server.py`). The release build attaches the module's .tgz.
+
 ## Audits
 
 - **End of Phase 2:** structure OK. Fixed: camera loops that could die silently; missing Origin check;

@@ -1,0 +1,264 @@
+'use strict'
+// The connection as Companion runs it, with a stand-in for @companion-module/base.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createInstanceClass } = require('../src/instance')
+const { FakeCamera, FakeTrackXen, camera, sleep, until } = require('./fakes')
+
+const InstanceStatus = {
+	Ok: 'ok',
+	Connecting: 'connecting',
+	BadConfig: 'bad_config',
+	ConnectionFailure: 'connection_failure',
+	UnknownWarning: 'unknown_warning',
+}
+
+class InstanceBase {
+	constructor() {
+		this.label = 'cam1'
+		this.logs = []
+		this.statuses = []
+		this.variables = {}
+	}
+	log(level, text) {
+		this.logs.push([level, text])
+	}
+	updateStatus(status, message) {
+		this.statuses.push([status, message === undefined ? null : message])
+	}
+	setActionDefinitions(d) {
+		this.actionDefs = d
+	}
+	setFeedbackDefinitions(d) {
+		this.feedbackDefs = d
+	}
+	setVariableDefinitions(d) {
+		this.variableDefs = d
+	}
+	setPresetDefinitions(d) {
+		this.presetDefs = d
+	}
+	setVariableValues(v) {
+		Object.assign(this.variables, v)
+	}
+	checkFeedbacks() {}
+}
+
+const base = {
+	InstanceBase,
+	InstanceStatus,
+	Regex: { IP: '/^ip$/' },
+	combineRgb: (r, g, b) => ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff),
+}
+const Instance = createInstanceClass(base)
+
+async function connection(config) {
+	const instance = new Instance()
+	await instance.init(config)
+	const action = (id, options = {}) => instance.actionDefs[id].callback({ options })
+	const feedback = (id, options = {}) => instance.feedbackDefs[id].callback({ options })
+	return { instance, action, feedback, status: () => instance.statuses.at(-1) }
+}
+
+test('every ready-made button uses actions and feedbacks that exist, with their options', async () => {
+	const { instance } = await connection({ host: '' })
+	try {
+		const { actionDefs, feedbackDefs, presetDefs, variableDefs } = instance
+		const variableIds = new Set(variableDefs.map((v) => v.variableId))
+		assert.ok(Object.keys(presetDefs).length > 40)
+		for (const [id, preset] of Object.entries(presetDefs)) {
+			assert.equal(preset.type, 'button', id)
+			for (const step of preset.steps) {
+				for (const a of [...step.down, ...step.up]) {
+					const def = actionDefs[a.actionId]
+					assert.ok(def, `${id}: action ${a.actionId}`)
+					for (const key of Object.keys(a.options)) {
+						assert.ok(
+							def.options.some((o) => o.id === key),
+							`${id}: ${a.actionId} option ${key}`,
+						)
+					}
+				}
+			}
+			for (const f of preset.feedbacks) {
+				const def = feedbackDefs[f.feedbackId]
+				assert.ok(def, `${id}: feedback ${f.feedbackId}`)
+				for (const key of Object.keys(f.options)) {
+					assert.ok(
+						def.options.some((o) => o.id === key),
+						`${id}: ${f.feedbackId} option ${key}`,
+					)
+				}
+			}
+			for (const [, name] of String(preset.style.text).matchAll(/\$\(cam1:(\w+)\)/g)) {
+				assert.ok(variableIds.has(name), `${id}: variable ${name}`)
+			}
+		}
+		for (const [id, def] of Object.entries({ ...actionDefs, ...feedbackDefs })) {
+			assert.equal(typeof def.callback, 'function', id)
+			assert.ok(def.name, id)
+		}
+	} finally {
+		await instance.destroy()
+	}
+})
+
+test('without a camera address the connection asks for one', async () => {
+	const { instance, status } = await connection({ host: '' })
+	try {
+		assert.deepEqual(status(), [InstanceStatus.BadConfig, 'Set the camera IP address'])
+		assert.ok(instance.getConfigFields().some((f) => f.id === 'host'))
+	} finally {
+		await instance.destroy()
+	}
+})
+
+test('without TrackXen: the camera buttons work, the TrackXen ones only say why not', async () => {
+	const fake = await new FakeCamera().start()
+	const { instance, action, feedback, status } = await connection({ host: '127.0.0.1', port: fake.port })
+	try {
+		assert.ok(await until(() => status()[0] === InstanceStatus.Ok))
+		assert.deepEqual(status(), [InstanceStatus.Ok, null])
+		assert.equal(instance.variables.camera, 'answering')
+		assert.equal(instance.variables.trackxen, 'TrackXen not used')
+		assert.equal(instance.variables.pt_speed, '6')
+
+		action('pt_move', { dir: 'up_left', speed: 0 }) // the speed set in the settings: 6
+		await sleep(30)
+		action('pt_stop')
+		action('pt_speed', { how: 'up', value: 6 })
+		assert.equal(instance.variables.pt_speed, '7')
+		action('zoom_move', { dir: 'out', speed: 8 })
+		action('zoom_stop')
+		action('preset_recall', { preset: 4 })
+		action('preset_save', { preset: 4 })
+		action('focus_mode', { mode: 'auto' })
+		action('tx_tracking', { on: 'toggle' })
+		await sleep(400)
+		assert.deepEqual(fake.commands(), [
+			'8101060106060101ff', // ↖ at 6
+			'8101060101010303ff',
+			'8101040737ff',
+			'8101040700ff',
+			'8101043f0203ff',
+			'8101043f0103ff',
+			'8101043802ff',
+		])
+		assert.ok(instance.logs.some(([level, text]) => level === 'warn' && text === 'Auto Tracking: TrackXen not used'))
+		assert.equal(feedback('last_preset', { preset: 4 }), true)
+		assert.equal(feedback('trackxen_unavailable'), true)
+		assert.equal(feedback('tx_tracking'), false)
+		assert.equal(instance.variables.tracking, '')
+	} finally {
+		await instance.destroy()
+		fake.close()
+	}
+})
+
+test('with TrackXen: its buttons, feedbacks and variables come alive, and go when it closes', async () => {
+	const fake = await new FakeCamera().start()
+	const cam = camera('cam1', '127.0.0.1', { tracking: true, state: 'tracking', target: 3, slot: 1, on_air: true })
+	const tx = await new FakeTrackXen([cam]).start()
+	const { instance, action, feedback, status } = await connection({
+		host: '127.0.0.1',
+		port: fake.port,
+		trackxen: tx.address,
+	})
+	try {
+		assert.ok(await until(() => instance.link.linked))
+		assert.ok(await until(() => status()[1] === 'TrackXen linked (Camera 1)'))
+		assert.equal(status()[0], InstanceStatus.Ok)
+		const v = instance.variables
+		assert.deepEqual(
+			[v.tracking, v.state, v.target, v.app_settings, v.app_settings_name, v.app_settings_name_3, v.on_air],
+			['On', 'Tracking', '3', '2', 'Worship', 'Panel', 'On air'],
+		)
+		assert.deepEqual([v.pan, v.tilt, v.zoom], ['1.5', '-2.3', '2266'])
+		assert.equal(feedback('tx_tracking'), true)
+		assert.equal(feedback('tx_state', { state: 'tracking' }), true)
+		assert.equal(feedback('tx_app_settings', { slot: 2 }), true)
+		assert.equal(feedback('tx_on_air'), true)
+		assert.equal(feedback('trackxen_linked'), true)
+		assert.equal(feedback('trackxen_unavailable'), false)
+
+		action('tx_tracking', { on: 'toggle' }) // on: so off
+		action('tx_app_settings', { slot: 5 })
+		action('tx_on_air', { on: 'auto' })
+		action('tx_audio_follow', { on: 'on' })
+		action('tx_clear_target')
+		action('tx_view_initial')
+		action('preset_recall', { preset: 7 })
+		assert.ok(await until(() => tx.commands.length === 7))
+		const byType = (a, b) => a.type.localeCompare(b.type)
+		assert.deepEqual(
+			[...tx.commands].sort(byType),
+			[
+				{ type: 'tracking', on: false, camera: 'cam1' },
+				{ type: 'slot', index: 4, camera: 'cam1' },
+				{ type: 'on_air', on: null, camera: 'cam1' },
+				{ type: 'audio_follow', on: true, camera: 'cam1' },
+				{ type: 'clear_target', camera: 'cam1' },
+				{ type: 'view', what: 'initial', camera: 'cam1' },
+				{ type: 'preset', number: 7, camera: 'cam1' },
+			].sort(byType),
+		) // (sent side by side, so they may arrive in any order)
+
+		action('tx_stop_all')
+		assert.ok(await until(() => tx.commands.at(-1).type === 'stop_all'))
+		assert.ok(await until(() => fake.commands().includes('8101060101010303ff')), 'stopped directly too')
+
+		cam.tracking = false
+		cam.state = 'idle'
+		assert.ok(await until(() => v.tracking === 'Off' && v.state === 'Off', 2000))
+
+		await tx.stop() // TrackXen closed
+		assert.ok(await until(() => !instance.link.linked, 3000))
+		assert.ok(await until(() => status()[1] === 'TrackXen not running'))
+		assert.equal(status()[0], InstanceStatus.Ok, 'the camera still works')
+		assert.equal(v.tracking, '')
+		assert.equal(feedback('trackxen_unavailable'), true)
+		assert.equal(feedback('tx_on_air'), false)
+	} finally {
+		await instance.destroy()
+		fake.close()
+		if (tx.server.listening) await tx.stop()
+	}
+})
+
+test('a camera that does not answer is a connection failure; a wrong PIN is a warning', async () => {
+	const fake = await new FakeCamera().start()
+	fake.answer = false
+	const tx = await new FakeTrackXen([camera('cam1', '127.0.0.1')], { pin: '1234' }).start()
+	const { instance, status } = await connection({ host: '127.0.0.1', port: fake.port, trackxen: tx.address, pin: '1' })
+	try {
+		assert.ok(await until(() => instance.link.state === 'pin'))
+		assert.ok(await until(() => status()[0] === InstanceStatus.UnknownWarning))
+		assert.match(status()[1], /PIN/)
+		instance.camera.silentAfterMs = 100
+		assert.ok(await until(() => status()[0] === InstanceStatus.ConnectionFailure, 4000))
+		assert.equal(status()[1], 'Camera not answering VISCA; TrackXen asks for a PIN')
+		await instance.configUpdated({ host: '127.0.0.1', port: fake.port, trackxen: tx.address, pin: '1234' })
+		fake.answer = true
+		assert.ok(await until(() => instance.link.linked))
+		assert.ok(await until(() => status()[0] === InstanceStatus.Ok, 4000))
+	} finally {
+		await instance.destroy()
+		fake.close()
+		await tx.stop()
+	}
+})
+
+test('closing the connection while a button is held stops the camera', async () => {
+	const fake = await new FakeCamera().start()
+	const { instance, action, status } = await connection({ host: '127.0.0.1', port: fake.port })
+	try {
+		assert.ok(await until(() => status()[0] === InstanceStatus.Ok))
+		action('pt_move', { dir: 'right', speed: 10 })
+		await sleep(50)
+		await instance.destroy()
+		await sleep(50)
+		assert.deepEqual(fake.commands(), ['810106010a010203ff', '8101060101010303ff', '8101040700ff'])
+	} finally {
+		fake.close()
+	}
+})

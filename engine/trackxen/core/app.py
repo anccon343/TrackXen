@@ -784,6 +784,12 @@ class App:
                             "imgsz": self.active_preset().imgsz},
         }
 
+    def companion_status(self) -> dict:
+        """For the Companion module (companion/): this program's version and a small status of each camera."""
+        from trackxen.core.updates import current
+
+        return {"app": "TrackXen", **current(), "cameras": [s.companion_status() for s in self.sessions.values()]}
+
     def reset_statistics(self) -> None:
         """Statistics page "Reset", like vMix: zero the counts that add up over time."""
         for s in self.sessions.values():

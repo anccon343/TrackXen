@@ -33,7 +33,8 @@ conferences, panels.
 - **Run from anywhere on the network:** the PC, a tablet or a phone, with an optional PIN.
 - **Built for a live show:** a red STOP ALL on every screen, a watchdog that stops cameras when the
   picture stops, problem lights, statistics, logs and show files.
-- **Bitfocus Companion and an HTTP API** for Stream Deck buttons.
+- **A Bitfocus Companion module** for Stream Deck: the cameras work from it on their own, and the
+  tracking buttons come alive when TrackXen runs. An HTTP API for other tools.
 - **Updates from GitHub** inside the program: Settings → System → Updates.
 
 ![The Setting Wizard: the pages in four groups beside the camera picture](docs/images/setting-wizard.png)
@@ -64,6 +65,7 @@ on GitHub (`.github/workflows/release.yml`).
   Deck buttons, troubleshooting.
 - [Features](docs/features.md): every feature and setting.
 - [Camera lab tools](tools/README.md): measuring the cameras (speeds, FreeD, delays).
+- [Companion module](companion-module/README.md): the TrackXen PTZ module for Bitfocus Companion.
 - [Development notes](docs/development/): the plan, the research behind it, and a dated log of what was
   built and measured.
 
@@ -89,6 +91,9 @@ The models aren't in git. Export them with PyTorch and Ultralytics (`requirement
 `powershell -ExecutionPolicy Bypass -File packaging\build.ps1` builds the web UI, `dist\TrackXen`
 (PyInstaller) and, with Inno Setup 6, the setup program. NVIDIA's CUDA, cuDNN and TensorRT libraries
 aren't in it: the program downloads the ones a PC needs on its first start.
+
+The Companion module is in `companion-module/` (Node 18+, Yarn 4 through corepack): `yarn install`,
+`yarn test`, `yarn package`.
 
 ## Safety
 

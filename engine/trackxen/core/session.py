@@ -893,6 +893,19 @@ class CameraSession:
                     add(kind, i, a)
         return out
 
+    def companion_status(self) -> dict:
+        """What the Companion module needs about this camera: its address (a Companion connection finds its
+        camera by it) and what its buttons show. Small, as the module asks every second."""
+        pose = self.link.pose_now()
+        return {
+            "id": self.cfg.id, "name": self.cfg.name, "host": self.cfg.host, "visca_port": self.cfg.visca_port,
+            "camera_ok": self.link.visca_ok, "tracking": self.tracking, "state": self.state, "target": self.target_id,
+            "slot": self.cfg.active_slot, "slot_names": [s.name for s in self.cfg.slots],
+            "on_air": self.on_air, "on_air_manual": self.on_air_manual, "audio_follow": self.audio_follow,
+            "pose": None if pose is None else {"pan": round(pose.pan, 2), "tilt": round(pose.tilt, 2),
+                                               "zoom": round(pose.zoom)},
+        }
+
     def status(self) -> dict:
         pose = self.link.pose_now()
         msg = self.latest or {}

@@ -1,0 +1,28 @@
+{
+  "name": "trackxen-ptz",
+  "version": "1.0.0",
+  "description": "Bitfocus Companion module: PTZ cameras over VISCA, with TrackXen's automatic tracking when it runs",
+  "main": "src/main.js",
+  "license": "AGPL-3.0-or-later",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anccon343/TrackXen.git"
+  },
+  "engines": {
+    "node": ">=18.12"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "package": "companion-module-build",
+    "format": "prettier --write src test companion/manifest.json"
+  },
+  "dependencies": {
+    "@companion-module/base": "~1.4.3"
+  },
+  "devDependencies": {
+    "@companion-module/tools": "~1.5.1"
+  },
+  "prettier": "@companion-module/tools/.prettierrc.json",
+  "packageManager": "yarn@4.5.3"
+}

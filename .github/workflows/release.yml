@@ -1,6 +1,8 @@
 # Builds the Windows setup program on every push to main that changes the program, and publishes it as a
 # GitHub release (tag build-<n>) with its SHA-256 file. The installed TrackXen finds it from Settings → System
-# → Updates (engine/trackxen/core/updates.py) and installs it.
+# → Updates (engine/trackxen/core/updates.py) and installs it. The Bitfocus Companion module
+# (companion-module/) is built too and attached to the same release as a .tgz for Companion's
+# "Import module package".
 name: release
 
 on:
@@ -89,6 +91,21 @@ jobs:
             if ($LASTEXITCODE) { exit 1 }
           }
 
+      - name: Companion module
+        id: module
+        working-directory: companion-module
+        run: |
+          corepack enable
+          yarn install --immutable
+          yarn test
+          if ($LASTEXITCODE) { exit 1 }
+          yarn package
+          if ($LASTEXITCODE) { exit 1 }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tgz = Join-Path $PWD "TrackXen-Companion-$version.tgz"
+          Move-Item pkg.tgz $tgz
+          "tgz=$tgz" >> $env:GITHUB_OUTPUT
+
       - name: Build number into the program
         id: version
         run: |
@@ -121,7 +138,7 @@ jobs:
           # the installed TrackXen also shows under Updates.
           $message = (git log -1 --pretty=%B) -join "`n"
           $notes = "Built from $env:GITHUB_SHA.`n`n" + ($message -replace '(?s)\s*(Co-Authored-By|Claude-Session):.*$', '').Trim()
-          gh release create "build-${{ github.run_number }}" "${{ steps.files.outputs.exe }}" "${{ steps.files.outputs.exe }}.sha256" `
+          gh release create "build-${{ github.run_number }}" "${{ steps.files.outputs.exe }}" "${{ steps.files.outputs.exe }}.sha256" "${{ steps.module.outputs.tgz }}" `
             --title "TrackXen ${{ steps.version.outputs.version }}" --notes "$notes" --target "$env:GITHUB_SHA" --latest
 
       - name: Clean the notes of earlier releases

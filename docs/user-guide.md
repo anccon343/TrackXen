@@ -269,8 +269,37 @@ higher in the list wins when two registered people appear.
 
 ## 7. Buttons on a Stream Deck (Bitfocus Companion)
 
-Use Companion's "Generic HTTP" connection: **POST** to `http://<TrackXen PC>:8090/api/command` with
-the header `Content-Type: application/json` and one of these bodies (cameras are `cam1`-`cam4`).
+### The TrackXen PTZ module
+
+The **TrackXen PTZ** module runs the cameras from Companion on its own, over VISCA, and adds the
+tracking buttons when TrackXen runs. It works with Companion 3 and newer, and with BirdDog P400s on old
+firmware too (it needs no BirdDog REST API).
+
+1. Download `TrackXen-Companion-<version>.tgz` from the same GitHub release as the setup program.
+2. In Companion: **Modules → Import module package**, and choose the file.
+3. **Connections → Add connection**, search for **TrackXen PTZ**. Add one connection per camera:
+   - **Camera IP address**, and **VISCA**: *Sony VISCA over IP* for a BirdDog P400, *plain VISCA over
+     UDP* for a PTZOptics. Leave the port at 0.
+   - **TrackXen PC address**: the TrackXen PC, for example `192.168.1.5`. Leave it empty to use the
+     camera without TrackXen.
+   - **TrackXen's PIN**: only if the PIN is on (section 9).
+4. Drag ready-made buttons from the connection's **Presets**: arrows, zoom, focus, camera presets 1-12
+   (and saving them), power, and the TrackXen buttons (Auto Tracking, status, App Settings 1-5, the
+   target, the initial position, On Air, STOP ALL).
+
+Without TrackXen the camera buttons work and the TrackXen buttons are greyed out. Open TrackXen and,
+within a second, they come alive and show the tracking status. While TrackXen runs, moves and preset
+recalls go through it: they are smoothed with the App Settings' Pan/Tilt Smoothness, tracking pauses or
+stops as set there, and a preset follows its Camera Preset Link. Close TrackXen and the camera goes on
+working from Companion; a move under way goes on directly. **STOP ALL** also stops the camera directly.
+
+The module finds the camera in TrackXen by its IP address. If TrackXen has it under another address
+(for example a name), choose it in **Camera in TrackXen**.
+
+### Without the module (Generic HTTP)
+
+Companion's "Generic HTTP" connection also works: **POST** to `http://<TrackXen PC>:8090/api/command`
+with the header `Content-Type: application/json` and one of these bodies (cameras are `cam1`-`cam4`).
 If the PIN is on (section 9), also add the header `X-TrackXen-PIN` with the PIN as its value.
 
 | Button | Body |
@@ -284,7 +313,7 @@ If the PIN is on (section 9), also add the header `X-TrackXen-PIN` with the PIN 
 | Audio follow on / off | `{"type": "audio_follow", "camera": "cam1", "on": true}` |
 
 On/off values are `true` or `false` (`1`/`0` and `"true"`/`"false"` also work); anything else is
-refused.
+refused. `GET /api/companion` gives each camera's address and tracking status.
 
 ## 8. Statistics and logs
 

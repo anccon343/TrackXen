@@ -143,8 +143,11 @@ to do with !.
 - **Audio follow:** with a Midas MR18 or Behringer X Air mixer, a microphone that starts speaking can
   send a free camera to that person (a preset, or a registered face). A camera the operator just used is
   left alone, and STOP ALL switches audio follow off.
-- **Bitfocus Companion and the HTTP API:** STOP ALL, Auto Tracking, App Settings, presets, the target,
-  On Air and Audio follow as Stream Deck buttons (user guide, section 7).
+- **Bitfocus Companion:** the TrackXen PTZ module runs each camera over VISCA on its own (pan, tilt,
+  zoom, focus, presets, power), also BirdDog P400s on old firmware. When TrackXen runs, its buttons
+  come alive: Auto Tracking, the tracking status, App Settings, the target, On Air, Audio follow and
+  STOP ALL; moves and presets then go through TrackXen (smoothed, Camera Preset Link). The HTTP API
+  does the same for other tools (user guide, section 7).
 - **Statistics and problem lights:** detection time, frame rates, GPU and CPU load, camera replies, and
   a light for anything that needs attention; daily logs and graphs.
 - **A PIN** for phones and tablets, and **show files** that keep a whole venue's setup.

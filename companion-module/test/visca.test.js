@@ -1,0 +1,153 @@
+'use strict'
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { ViscaCamera, messages, PT } = require('../src/visca')
+const { FakeCamera, sleep, until } = require('./fakes')
+
+const hex = (buffer) => Buffer.from(buffer).toString('hex')
+const STOP = '8101060101010303ff'
+
+test('messages are the Sony VISCA bytes, speeds and presets in range', () => {
+	assert.equal(hex(messages.panTilt(-6, 3)), '8101060106030101ff') // left 6, up 3
+	assert.equal(hex(messages.panTilt(30, -2)), '8101060118020202ff') // right at most 24 (0x18), down 2
+	assert.equal(hex(messages.panTilt(0, 30, 20)), '8101060101140301ff') // PTZOptics: tilt at most 20
+	assert.equal(hex(messages.panTiltStop()), STOP)
+	assert.equal(hex(messages.zoom(4)), '8101040723ff') // in, speed 4 = VISCA 3
+	assert.equal(hex(messages.zoom(-8)), '8101040737ff') // out, fastest
+	assert.equal(hex(messages.zoom(0)), '8101040700ff')
+	assert.equal(hex(messages.focus(-2)), '8101040831ff') // near
+	assert.equal(hex(messages.presetRecall(1)), '8101043f0200ff') // preset 1 is VISCA 0, as in TrackXen
+	assert.equal(hex(messages.presetRecall(128)), '8101043f027fff')
+	assert.equal(hex(messages.presetSave(3)), '8101043f0102ff')
+	assert.equal(hex(messages.power(false)), '8101040003ff')
+})
+
+async function connected(protocol = 'sony', options = {}) {
+	const fake = await new FakeCamera(protocol).start()
+	const camera = new ViscaCamera({ host: '127.0.0.1', port: fake.port, protocol, ...options })
+	const states = []
+	camera.on('status', (s) => states.push(s.state))
+	camera.start()
+	assert.ok(await until(() => camera.ok), 'the camera answers')
+	return { fake, camera, states }
+}
+
+test('Sony VISCA over IP: a sequence reset first, then the camera answers', async () => {
+	const { fake, camera, states } = await connected()
+	try {
+		assert.equal(fake.received[0].type, PT.CONTROL) // reset
+		assert.equal(fake.received[0].payload, '01')
+		assert.ok(fake.received.some((r) => r.type === PT.INQUIRY && r.payload === '81090400ff')) // power inquiry
+		assert.deepEqual(states, ['ok'])
+		camera.panTilt(4, 0)
+		assert.ok(await until(() => fake.commands().length === 1))
+		await sleep(400)
+		assert.deepEqual(fake.commands(), ['8101060104010203ff']) // acknowledged: sent once
+		const seqs = fake.received.map((r) => r.seq)
+		assert.deepEqual(
+			seqs,
+			[...seqs].sort((a, b) => a - b),
+		) // sequence numbers go up
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('a move the camera does not acknowledge is sent again', async () => {
+	const { fake, camera } = await connected()
+	try {
+		fake.dropNext = 1
+		camera.panTilt(-5, 0)
+		assert.ok(await until(() => fake.commands().length === 2, 1000))
+		await sleep(400)
+		assert.deepEqual(fake.commands(), ['8101060105010103ff', '8101060105010103ff'])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('a lost move is never sent again after its stop', async () => {
+	const { fake, camera } = await connected()
+	try {
+		fake.dropNext = 1
+		camera.panTilt(-5, 0)
+		await sleep(20)
+		camera.panTilt(0, 0) // let go before the move was acknowledged
+		await sleep(500)
+		assert.deepEqual(fake.commands(), ['8101060105010103ff', STOP])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('a lost stop is sent again, sooner and more often than a move', async () => {
+	const { fake, camera } = await connected()
+	try {
+		fake.dropNext = 2
+		camera.panTilt(0, 0)
+		assert.ok(await until(() => fake.commands().length === 3, 1000))
+		await sleep(300)
+		assert.deepEqual(fake.commands(), [STOP, STOP, STOP])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('"command buffer full" is tried again shortly after', async () => {
+	const { fake, camera } = await connected()
+	try {
+		fake.errorNext = 0x03
+		camera.presetRecall(2)
+		assert.ok(await until(() => fake.commands().length === 2, 1000))
+		await sleep(400)
+		assert.deepEqual(fake.commands(), ['8101043f0201ff', '8101043f0201ff'])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('relative steps (iris up) are never repeated', async () => {
+	const { fake, camera } = await connected()
+	try {
+		fake.dropNext = 1
+		camera.command(messages.exposureStep(0x0b, 0x02), false)
+		await sleep(500)
+		assert.deepEqual(fake.commands(), ['8101040b02ff'])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('a camera that stops answering is reported, and again when it is back', async () => {
+	const { fake, camera, states } = await connected('sony', { keepaliveMs: 50, silentAfterMs: 200 })
+	try {
+		fake.answer = false
+		assert.ok(await until(() => camera.state === 'silent', 1000))
+		fake.answer = true
+		assert.ok(await until(() => camera.state === 'ok', 1000))
+		assert.deepEqual(states, ['ok', 'silent', 'ok'])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('plain VISCA over UDP (PTZOptics): no header, replies matched to the oldest command', async () => {
+	const { fake, camera } = await connected('udp')
+	try {
+		assert.ok(fake.received.every((r) => r.payload.startsWith('81')))
+		camera.zoom(2)
+		camera.panTilt(0, 25)
+		await sleep(400)
+		assert.deepEqual(fake.commands(), ['8101040721ff', '8101060101140301ff'])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})

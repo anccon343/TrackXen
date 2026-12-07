@@ -191,6 +191,11 @@ def create_server(app: App, guard: AccessGuard | None = None) -> FastAPI:
     async def status():
         return app.status()
 
+    @api.get("/api/companion")
+    async def companion():
+        """The Companion module's view of the cameras (it asks every second; the PIN rule applies)."""
+        return app.companion_status()
+
     @api.post("/api/command", dependencies=guarded)
     async def command(cmd: dict):
         return await app.command(cmd)

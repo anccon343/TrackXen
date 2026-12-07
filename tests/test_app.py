@@ -6,6 +6,7 @@ network part matters).
 """
 
 import asyncio
+import json
 import queue
 import socket
 import time
@@ -949,3 +950,27 @@ def test_requests_from_another_web_site_are_refused(tmp_path, workers):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("ws://127.0.0.1:8090/ws", headers={"Origin": "http://evil.example"}) as ws:
             ws.receive_json()
+
+
+# --- the Companion module ------------------------------------------------------------------------
+
+
+def test_the_companion_status_names_each_cameras_address_and_state(tmp_path, workers, stub_links):
+    async def scenario():
+        app = make_app(tmp_path, config("cam1", "cam2"))
+        await app.start()
+        try:
+            await app.command({"type": "slot", "camera": "cam2", "index": 2})
+            await app.command({"type": "on_air", "camera": "cam2", "on": True})
+            status = app.companion_status()
+            assert status["app"] == "TrackXen" and "version" in status and "build" in status
+            cam1, cam2 = status["cameras"]
+            assert (cam1["id"], cam1["host"], cam1["visca_port"]) == ("cam1", "127.0.0.1", 52381)
+            assert cam1["tracking"] is False and cam1["state"] == "idle" and cam1["camera_ok"] is True
+            assert cam2["slot"] == 2 and len(cam2["slot_names"]) == 5 and cam2["on_air"] is True
+            assert cam1["pose"] == {"pan": 0.0, "tilt": 0.0, "zoom": 2266}
+            assert len(json.dumps(status)) < 2000  # small enough to ask every second from four connections
+        finally:
+            await app.stop()
+
+    asyncio.run(scenario())
