@@ -7,6 +7,8 @@
   let gpu = $derived(s?.gpus?.[0]);
   let problems = $derived(live.status?.problems ?? []);
   let detect = $derived(s?.app ? Math.max(0, ...Object.entries(s.app).filter(([k]) => k.endsWith(".detect_ms_p50")).map(([, v]) => v)) : undefined);
+  // a camera's id ("cam2") as the operator knows it: its name
+  const where = (source: string) => live.status?.cameras.find((c) => c.id === source)?.name ?? source;
   let worst = $derived(problems.some((p) => p.level === "error") ? "error" : problems.length ? "warning" : "ok");
 </script>
 
@@ -16,9 +18,9 @@
   <span title="GPU busy time (NVIDIA) and this app's share">GPU {gpu ? `${gpu.load_percent}% (app ${gpu.app_load_percent ?? 0}%)` : "–"}</span>
   <span title="CPU: whole PC and this app">CPU {fmt(s?.cpu_percent, 0)}% (app {fmt(s?.app_cpu_percent)}%)</span>
   <span class="grow"></span>
-  <span class="problems" title={problems.map((p) => `${p.source}: ${p.message}`).join("\n") || "No problems"}>
+  <span class="problems" title={problems.map((p) => `${where(p.source)}: ${p.message}`).join("\n") || "No problems"}>
     <span class="light {worst}"></span>
-    {problems.length ? `${problems.length} problem${problems.length > 1 ? "s" : ""}: ${problems[0].source} ${problems[0].message}` : "All OK"}
+    {problems.length ? `${problems.length} problem${problems.length > 1 ? "s" : ""}: ${where(problems[0].source)}: ${problems[0].message}` : "All OK"}
   </span>
   <span class="dim">{live.status?.engine ?? ""}</span>
 </footer>

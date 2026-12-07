@@ -25,7 +25,7 @@ export interface Framing {
 
 export type AreaKind = "range" | "initial" | "priority" | "fixed" | "auto_select" | "exclusion" | "halting";
 
-/** An area of the active App Settings, projected into the current picture (0..1, may reach outside). */
+/** An area of the active profile, projected into the current picture (0..1, may reach outside). */
 export interface AreaInView {
   kind: AreaKind;
   index: number;

@@ -190,7 +190,7 @@
 
   <section>
     <h2><span class="n">3</span> vMix and the mixer (optional)</h2>
-    <p class="dim">vMix tally lets cameras move calmly while live; the MR18 / X Air lets a microphone send a camera to its speaker.</p>
+    <p class="dim">vMix tally lets cameras move calmly while on air; the MR18 / X Air lets a microphone send a camera to its speaker.</p>
     <button onclick={() => onsettings("connections")}>Set up vMix &amp; mixer</button>
   </section>
 </div>

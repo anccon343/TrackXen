@@ -8,8 +8,8 @@
 
   // The tracking column for the selected camera. Changes are live at once and kept on disk after
   // Save. Ordered for the operator: what is used during a
-  // service first (Auto Tracking, target, on air), the App Settings after it; Save stays in reach.
-  // The mouse mode and View Initial Position are above the pictures (VideoToolbar).
+  // service first (auto tracking, target, on air), the profile after it; Save stays in reach.
+  // "Click in picture" and Go home are above the pictures (VideoToolbar).
   let { camera, onsetup }: { camera: CameraStatus; onsetup: (mode: "wizard" | "pages") => void } = $props();
   $effect(() => slots.sync(camera));
   let slot = $derived(slots.camera === camera.id ? slots.slot : undefined);
@@ -26,32 +26,33 @@
 </script>
 
 <div class="panel">
-  <h2 class="section">App Running</h2>
-  <div class="row"><span>Auto Tracking</span>
+  <h2 class="section">Tracking</h2>
+  <div class="row"><span>Auto tracking</span>
     <Toggle checked={camera.tracking} onchange={(on) => live.send({ type: "tracking", camera: camera.id, on })} /></div>
   <div class="row"><span>Status</span><span class="badge state-{camera.state}">{STATE_TEXT[camera.state] ?? camera.state}</span></div>
   {#if camera.paused}<p class="warn">Someone moved the camera: tracking waits until it is still.</p>{/if}
   <div class="row"><span>Target</span>
-    <span>{camera.target ?? "–"} <button class="small" disabled={camera.target === null}
-      onclick={() => live.send({ type: "clear_target", camera: camera.id })}>Clear</button></span></div>
+    <span>{camera.target !== null ? `Person ${camera.target}` : "–"} <button class="small" disabled={camera.target === null}
+      title="Stop following this person"
+      onclick={() => live.send({ type: "clear_target", camera: camera.id })}>Let go</button></span></div>
   {#if !slot?.auto_select.enabled && camera.target === null}<p class="hint">Click a person in the picture to make them the target.</p>{/if}
 
-  <h2 class="section">On Air</h2>
-  <div class="row"><span>Program</span>
-    <span class="badge" class:onair={camera.on_air}>{camera.on_air ? "LIVE" : "off air"}{camera.air > 0 && camera.air < 1 ? " …" : ""}</span></div>
+  <h2 class="section">On air</h2>
+  <div class="row"><span>Now</span>
+    <span class="badge" class:onair={camera.on_air}>{camera.on_air ? "ON AIR" : "off air"}{camera.air > 0 && camera.air < 1 ? " …" : ""}</span></div>
   <div class="segments three" role="group" aria-label="On-air switch">
     <button class:on={camera.on_air_manual === null} onclick={() => live.send({ type: "on_air", camera: camera.id, on: null })}
-            title="Follow vMix tally">Auto</button>
+            title="On air when vMix has this camera on Program">Auto</button>
     <button class:on={camera.on_air_manual === true} onclick={() => live.send({ type: "on_air", camera: camera.id, on: true })}>On</button>
     <button class:on={camera.on_air_manual === false} onclick={() => live.send({ type: "on_air", camera: camera.id, on: false })}>Off</button>
   </div>
-  <p class="hint">While live the camera moves calmly (Setting Wizard → Composition: On-Air Motion). Auto follows vMix.</p>
+  <p class="hint">On air the camera moves calmly (Guided setup → Framing: On air). Auto follows vMix tally.</p>
   <div class="row"><span>Audio follow</span>
     <Toggle checked={camera.audio_follow} onchange={(on) => live.send({ type: "audio_follow", camera: camera.id, on })} /></div>
   {#if camera.cue}<p class="hint">Answering {camera.cue.label}…</p>{/if}
 
-  <h2 class="section">App Settings</h2>
-  <div class="segments" role="group" aria-label="App Settings">
+  <h2 class="section">Profile</h2>
+  <div class="segments" role="group" aria-label="Profile">
     {#each [0, 1, 2, 3, 4] as i}
       <button class:on={camera.slot === i} title={camera.slot_names?.[i]}
               onclick={() => slots.command({ type: "slot", index: i })}>{i + 1}</button>
@@ -59,8 +60,8 @@
   </div>
   <div class="slotname dim">{camera.slot_names?.[camera.slot] ?? ""}</div>
   <div class="setup">
-    <button onclick={() => onsetup("wizard")}>Setting Wizard</button>
-    <button onclick={() => onsetup("pages")}>Settings pages</button>
+    <button onclick={() => onsetup("wizard")} title="Step by step through the main settings">Guided setup</button>
+    <button onclick={() => onsetup("pages")} title="Every setting of this profile, any page">Edit profile</button>
   </div>
 
   {#if slots.problems.length}
@@ -70,25 +71,25 @@
 
   {#if slot}
     {@const af = slot.auto_framing}
-    <h2 class="section">Composition</h2>
-    <div class="row"><span>Silhouette View</span><Toggle checked={ui.silhouette} onchange={(on) => (ui.silhouette = on)} /></div>
+    <h2 class="section">Framing</h2>
+    <div class="row"><span>Show silhouette</span><Toggle checked={ui.silhouette} onchange={(on) => (ui.silhouette = on)} /></div>
     <CompositionControls {slot} />
 
-    <h2 class="section">Auto Framing</h2>
-    <div class="row"><span>Auto Framing</span><Toggle checked={af.enabled} onchange={(on) => slots.patch({ auto_framing: { enabled: on } })} /></div>
-    <div class="row sub"><span>Multi-Person</span>
+    <h2 class="section">Auto framing</h2>
+    <div class="row"><span>Auto framing</span><Toggle checked={af.enabled} onchange={(on) => slots.patch({ auto_framing: { enabled: on } })} /></div>
+    <div class="row sub"><span>Groups</span>
       <Toggle checked={af.multi_person.enabled} disabled={!af.enabled} onchange={(on) => slots.patch({ auto_framing: { multi_person: { enabled: on } } })} /></div>
-    <div class="row sub"><span>Face Direction</span>
+    <div class="row sub"><span>Looking direction</span>
       <Toggle checked={af.face_direction.enabled} disabled={!af.enabled} onchange={(on) => slots.patch({ auto_framing: { face_direction: { enabled: on } } })} /></div>
-    <div class="row sub"><span>Sit/Stand</span>
+    <div class="row sub"><span>Sitting and standing</span>
       <Toggle checked={af.sit_stand.enabled} disabled={!af.enabled || slot.fix_tilt} onchange={(on) => slots.patch({ auto_framing: { sit_stand: { enabled: on } } })} /></div>
-    <div class="row"><span>Registered Face Tracking</span>
+    <div class="row"><span>Follow known faces</span>
       <Toggle checked={slot.registered_faces} onchange={(on) => slots.patch({ registered_faces: on })} /></div>
   {/if}
 
   <p class="hint">Changes work at once; Save keeps them for next time. Change position, size and sensitivity gradually while tracking: big jumps can lose the target.</p>
   <div class="bottom">
-    <button onclick={() => (initOpen = true)}>Initialization</button>
+    <button onclick={() => (initOpen = true)}>Reset…</button>
     <button class="primary" onclick={save}>{saved ? "Saved" : "Save"}</button>
   </div>
 </div>

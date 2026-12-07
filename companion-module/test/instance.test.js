@@ -144,7 +144,7 @@ test('without TrackXen: the camera buttons work, the TrackXen ones only say why 
 			'8101043f0103ff',
 			'8101043802ff',
 		])
-		assert.ok(instance.logs.some(([level, text]) => level === 'warn' && text === 'Auto Tracking: TrackXen not used'))
+		assert.ok(instance.logs.some(([level, text]) => level === 'warn' && text === 'Auto tracking: TrackXen not used'))
 		assert.equal(feedback('last_preset', { preset: 4 }), true)
 		assert.equal(feedback('trackxen_unavailable'), true)
 		assert.equal(feedback('tx_tracking'), false)

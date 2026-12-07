@@ -12,7 +12,7 @@
 </script>
 
 <aside class="list">
-  <h2>Camera List</h2>
+  <h2>Cameras</h2>
   {#each cameras as camera (camera.id)}
     <button class="card" class:selected={camera.id === selected} onclick={() => onselect(camera.id)}>
       <div class="title"><span class="light {level(camera.id)}"></span>{camera.name}</div>

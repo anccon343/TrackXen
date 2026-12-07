@@ -4,8 +4,8 @@ Controls a PTZ camera over VISCA: BirdDog P400 (Sony VISCA over IP, UDP 52381), 
 over UDP 1259) and other VISCA-over-IP cameras. It needs nothing else: no BirdDog REST API, so it also
 works with older P400 firmware.
 
-When **TrackXen** runs and has this camera, the TrackXen buttons come alive (Auto Tracking, App
-Settings, status, STOP ALL...), and moves and preset recalls go through TrackXen. Close TrackXen and the
+When **TrackXen** runs and has this camera, the TrackXen buttons come alive (auto tracking,
+profiles, status, STOP ALL...), and moves and preset recalls go through TrackXen. Close TrackXen and the
 camera keeps working from Companion on its own.
 
 ### Setup
@@ -20,10 +20,10 @@ Add one connection per camera.
   connection's camera address.
 - **TrackXen's PIN**: only when the PIN is switched on in TrackXen (Settings → System).
 - **Move through TrackXen** (on by default): while TrackXen runs, pan, tilt, zoom and preset recalls go
-  through TrackXen, so they are smoothed with the App Settings' Pan/Tilt Smoothness, tracking pauses or
-  stops as set there ("Restart Tracking After Manual Operation"), and a recalled preset follows its
-  Camera Preset Link. Off, the camera is always driven directly; TrackXen then still notices the move
-  as a manual operation.
+  through TrackXen, so they are smoothed with the profile's Smoothness, tracking pauses or
+  stops as set there ("Resume after a manual move"), and a recalled preset does what its preset
+  action says. Off, the camera is always driven directly; TrackXen then still notices the move
+  as a manual move.
 
 ### Buttons
 

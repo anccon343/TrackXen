@@ -7,7 +7,7 @@
   import PtzSliders from "./PtzSliders.svelte";
   import Steps from "./Steps.svelte";
 
-  // The Settings Wizard (Previous / Next) and its individual settings pages (pick any, then Finish).
+  // Guided setup (Previous / Next) and Edit profile (the same pages: pick any, then Finish).
   // The ten pages, grouped by what they decide. Main steps are enough for most venues: the wizard's
   // Next goes through them only, unless "Optional steps too" is on; the list always shows every page,
   // with a mark where a page is in use (and "!" where a main step still needs doing).
@@ -20,26 +20,26 @@
   const any = (areas: { enabled: boolean }[]) => areas.some((a) => a.enabled);
   // `id` is the page's content in Steps.svelte (its page number)
   const STEPS: Info[] = [
-    { id: 1, title: "Pan/Tilt Operation Control", group: "Picture area", main: true, mouse: "center", shown: ["range"], editable: [],
+    { id: 1, title: "Pan/tilt limits", group: "Where the camera looks", main: true, mouse: "center", shown: ["range"], editable: [],
       state: (s) => (s.shooting_range.enabled || s.fix_tilt ? "on" : "") },
-    { id: 2, title: "Initial Position", group: "Picture area", main: true, mouse: "center", shown: ["range", "initial"], editable: [],
+    { id: 2, title: "Home position", group: "Where the camera looks", main: true, mouse: "center", shown: ["range", "initial"], editable: [],
       state: (s) => (s.initial.set ? "on" : "todo") },
-    { id: 4, title: "Tracking Target Auto Select", group: "Choosing the target", main: true, mouse: "area",
+    { id: 4, title: "Picking the target", group: "Who is followed", main: true, mouse: "area",
       shown: ["initial", "auto_select", "exclusion"], editable: ["auto_select"], state: (s) => (s.auto_select.enabled ? "on" : "") },
-    { id: 6, title: "Auto Select Exclusion Area", group: "Choosing the target", main: false, mouse: "area",
+    { id: 6, title: "Ignore areas", group: "Who is followed", main: false, mouse: "area",
       shown: ["auto_select", "exclusion"], editable: ["exclusion"], state: (s) => (any(s.exclusion_areas) ? "on" : "") },
-    { id: 7, title: "Tracking Halting Area", group: "Choosing the target", main: false, mouse: "area", shown: ["halting"],
+    { id: 7, title: "No-tracking areas", group: "Who is followed", main: false, mouse: "area", shown: ["halting"],
       editable: ["halting"], state: (s) => (any(s.halting_areas) ? "on" : "") },
-    { id: 5, title: "Composition", group: "Framing and movement", main: true, mouse: "silhouette", shown: [], editable: [],
+    { id: 5, title: "Framing", group: "How the shot looks", main: true, mouse: "silhouette", shown: [], editable: [],
       state: () => "" },
-    { id: 3, title: "Priority Display Area / Fixed Viewing Angle Area", group: "Framing and movement", main: false, mouse: "area",
+    { id: 3, title: "Keep-in-shot and fixed shot areas", group: "How the shot looks", main: false, mouse: "area",
       shown: ["initial", "priority", "fixed"], editable: ["priority", "fixed"],
       state: (s) => (s.priority_area.enabled || any(s.fixed_areas) ? "on" : "") },
-    { id: 8, title: "Auto Framing", group: "Framing and movement", main: false, mouse: "select", shown: null, editable: [],
+    { id: 8, title: "Auto framing", group: "How the shot looks", main: false, mouse: "select", shown: null, editable: [],
       state: (s) => (s.auto_framing.enabled ? "on" : "") },
-    { id: 9, title: "Registered Face Tracking", group: "Extras", main: false, mouse: "select", shown: null, editable: [],
+    { id: 9, title: "Known faces", group: "Extras", main: false, mouse: "select", shown: null, editable: [],
       state: (s) => (s.registered_faces ? "on" : "") },
-    { id: 10, title: "Camera Preset Link", group: "Extras", main: false, mouse: "select", shown: null, editable: [],
+    { id: 10, title: "Camera presets", group: "Extras", main: false, mouse: "select", shown: null, editable: [],
       state: () => (Object.values(slots.data?.preset_links ?? {}).some((l) => l.auto_tracking) ? "on" : "") },
   ];
   let step = $state(1); // position in STEPS, 1-based
@@ -70,7 +70,7 @@
   onMount(() => {
     if (camera.tracking) {
       live.send({ type: "tracking", camera: camera.id, on: false });
-      ui.notify("Auto tracking is off while you change the settings.");
+      ui.notify("Auto tracking is off while you change the settings. Finish turns it back on.");
     }
     return () => (ui.mouseMode = "select");
   });
@@ -95,18 +95,18 @@
 <div class="wizard">
   <header>
     <span class="cam">{camera.name}</span>
-    <div class="segments" role="group" aria-label="App Settings">
+    <div class="segments" role="group" aria-label="Profile">
       {#each [0, 1, 2, 3, 4] as i}
         <button class:on={camera.slot === i} onclick={() => slots.command({ type: "slot", index: i })}>{i + 1}</button>
       {/each}
     </div>
-    <input type="text" maxlength="40" bind:value={name} aria-label="App Settings name" placeholder="Name"
+    <input type="text" maxlength="40" bind:value={name} aria-label="Profile name" placeholder="Profile name"
            onfocus={() => (editingName = true)} onblur={saveName} onkeydown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()} />
     <span class="grow"></span>
     <button onclick={onclose}>Close</button>
   </header>
 
-  <nav aria-label="Settings pages">
+  <nav aria-label="Setup pages">
     {#each STEPS as s, i}
       {#if i === 0 || STEPS[i - 1].group !== s.group}<div class="group">{s.group}</div>{/if}
       {@const state = slot ? s.state(slot) : ""}
@@ -129,11 +129,11 @@
 
   <section class="picture">
     <div class="tools">
-      <select bind:value={ui.mouseMode} aria-label="Mouse operation">
+      <select bind:value={ui.mouseMode} aria-label="Click in picture">
         {#each MOUSE_MODES as m}<option value={m.id}>{m.label}</option>{/each}
       </select>
       <span class="grow"></span>
-      <button disabled={!slot?.initial.set} onclick={() => slots.command({ type: "view", what: "initial" }, false)}>View Initial Position</button>
+      <button disabled={!slot?.initial.set} onclick={() => slots.command({ type: "view", what: "initial" }, false)}>Go home</button>
     </div>
     <PtzSliders {camera}>
       <VideoCanvas {camera} shown={info.shown} editable={info.editable} />
@@ -148,7 +148,7 @@
       {#if at < route.length - 1}<button class="accent" onclick={() => go(route[at + 1])}>Next</button>
       {:else}<button class="primary" onclick={finish}>Finish</button>{/if}
     {:else}
-      <span class="dim">Changes work at once. Finish saves them and starts Auto Tracking.</span>
+      <span class="dim">Changes work at once. Finish saves them and starts auto tracking.</span>
       <button class="primary" onclick={finish}>Finish</button>
     {/if}
   </footer>

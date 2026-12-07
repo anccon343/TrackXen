@@ -4,9 +4,9 @@
 //
 // Through TrackXen, a move is TrackXen's "manual" command, repeated every 150 ms while the button is held
 // (TrackXen stops the camera by itself when the repeats stop arriving, so a lost release or a closed
-// Companion can't leave it moving). TrackXen then smooths the move with the App Settings' Pan/Tilt
+// Companion can't leave it moving). TrackXen then smooths the move with the profile's
 // Smoothness, and treats it as a manual operation: tracking pauses or stops as set there, and a recalled
-// preset follows its Camera Preset Link.
+// preset follows its preset action.
 //
 // The way is chosen when a move starts and kept until it ends: if TrackXen stops answering during the
 // move, the camera is driven directly from then on; a TrackXen that starts meanwhile takes over with the

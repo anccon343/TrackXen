@@ -101,8 +101,8 @@ def test_area_rules_are_reported():
              initial={"set": True, "pan": 0, "tilt": 0, "zoom": 0})
     problems = s.problems(LENS)
     assert any("can't be used together" in p for p in problems)
-    assert any("Fixed viewing angle area 3 is outside the shooting range" in p for p in problems)
-    assert any("priority display area is outside the initial position" in p for p in problems)
+    assert any("Fixed shot area 3 is outside the pan/tilt limits" in p for p in problems)
+    assert any("keep-in-shot area is outside the home position" in p for p in problems)
     assert slot().problems(LENS) == []
 
 
@@ -115,3 +115,10 @@ def test_settings_patch():
         merge(AppSettings().model_dump(), {"sensitivty": 3})
     with pytest.raises(ValueError):  # out of range
         AppSettings.model_validate({**AppSettings().model_dump(), "sensitivity": 11})
+
+
+def test_a_profile_keeps_its_name_but_the_old_default_follows_the_new_word():
+    """Profiles were called "App Settings": an unchanged default name reads "Profile N", a chosen one stays."""
+    assert AppSettings(name="App Settings 3").name == "Profile 3"
+    assert AppSettings(name="Sermon").name == "Sermon"
+    assert AppSettings(name="App Settings for Sunday").name == "App Settings for Sunday"

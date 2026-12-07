@@ -43,7 +43,7 @@
       {:else}
         <span class="dim">{settings.busy ? "Applying…" : settings.dirty ? "Unsaved changes: press Apply" : ""}</span>
         <button class="primary" disabled={!settings.dirty || settings.busy} onclick={() => settings.apply()}>Apply</button>
-        <button disabled={!settings.dirty || settings.busy} onclick={() => settings.clear()}>Clear</button>
+        <button disabled={!settings.dirty || settings.busy} onclick={() => settings.clear()}>Discard changes</button>
       {/if}
     </header>
     {#if settings.error}<p class="error">{settings.error}</p>{/if}

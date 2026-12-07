@@ -6,10 +6,10 @@ Statuses:
 - searching: on, Auto Select is looking for someone
 - tracking, or angle_fixed while the target is inside a fixed viewing angle area
 - lost: the target hasn't been seen for `lost_after` s; the camera keeps its view or, after
-  a while, returns to the initial position
+  a while, returns to the home position
 - no_video: no detections arriving; the watchdog stopped the camera
 
-The active App Settings slot decides the rest: areas, composition, sensitivity, the initial
+The active profile (slot) decides the rest: areas, composition, sensitivity, the initial
 position, and whether tracking restarts after someone moves the camera by hand.
 """
 
@@ -45,6 +45,10 @@ STILL_BEFORE_RESUME = 1.0  # s the camera must be still before tracking restarts
 AREA_KINDS = ("priority", "fixed", "auto_select", "exclusion", "halting")
 PRESETS = 128  # VISCA preset numbers 0..127, shown as 1..128
 EDGES = ("left", "right", "top", "bottom")
+# What the operator calls the places "go to" moves to (the event log)
+VIEW_NAMES = {"initial": "home position", "left": "left limit", "right": "right limit", "top": "top limit",
+              "bottom": "bottom limit", "priority": "keep-in-shot area", "auto_select": "pick area",
+              "fixed": "fixed shot area", "exclusion": "ignore area", "halting": "no-tracking area"}
 
 
 def _finite(*values: float) -> None:
@@ -55,7 +59,7 @@ def _finite(*values: float) -> None:
 
 @dataclass
 class Move:
-    """An absolute move this app started: initial position, a fixed viewing angle, View, preset."""
+    """An absolute move this app started: home position, a fixed shot area, Go to, preset."""
 
     reason: str
     target: View | None  # None: preset recall (position unknown; done when the camera stops)
@@ -149,7 +153,7 @@ class CameraSession:
     # --- settings ----------------------------------------------------------------------
 
     def refresh(self) -> None:
-        """Apply the active App Settings (after any settings change)."""
+        """Apply the active profile (after any settings change)."""
         slot = self.slot
         framing = slot.composition
         if not slot.halting_area:  # Pan/Tilt Halting Area off: movement follows the sensitivity alone
@@ -190,16 +194,16 @@ class CameraSession:
 
     def set_slot(self, index: int) -> None:
         if not 0 <= index < SLOTS:
-            raise ValueError(f"App Settings slot must be 1..{SLOTS}")
+            raise ValueError(f"profile must be 1..{SLOTS}")
         if index != self.cfg.active_slot:
             self.cfg.active_slot = index
             self.fixed = None
             self.selector.reset()
-            self._event("settings", f"App Settings {index + 1} in use: {self.slot.name}")
+            self._event("settings", f"profile {index + 1} in use: {self.slot.name}")
         self.refresh()
 
     def update_slot(self, patch: dict, index: int | None = None) -> AppSettings:
-        """Change App Settings values (validated). Live at once; Save writes them to disk (so does any
+        """Change profile values (validated). Live at once; Save writes them to disk (so does any
         other change that saves the settings: they are part of the running settings)."""
         i = self.cfg.active_slot if index is None else index
         data = self.cfg.slots[i].model_dump()
@@ -209,14 +213,14 @@ class CameraSession:
         return self.cfg.slots[i]
 
     def initialize(self, scope: str) -> None:
-        """Initialization: the selected App Settings, or all of them and the preset links."""
+        """Reset: the selected profile, or all of them and the preset actions."""
         if scope == "all":
             self.cfg.slots = default_slots()
             self.cfg.preset_links = {}
         else:
             self.cfg.slots[self.cfg.active_slot] = default_slots()[self.cfg.active_slot]
         self.fixed = None
-        self._event("settings", f"initialized {'all App Settings' if scope == 'all' else 'App Settings ' + str(self.cfg.active_slot + 1)}")
+        self._event("settings", f"reset {'all profiles and preset actions' if scope == 'all' else 'profile ' + str(self.cfg.active_slot + 1)} to defaults")
         self.refresh()
 
     def set_preset_link(self, number: int, auto_tracking: str, slot: int) -> None:
@@ -264,7 +268,7 @@ class CameraSession:
         return area
 
     def capture(self, what: str, index: int = 0) -> None:
-        """Capture: the current view becomes the initial position, a shooting range edge,
+        """Capture: the current view becomes the home position, a pan/tilt limit,
         or the angle an area shows (for a fixed viewing angle area: the shot it holds)."""
         pose = self.require_pose()
         slot = self.slot
@@ -311,7 +315,7 @@ class CameraSession:
         if not on:
             self.halt()
         elif start_at_initial and self.target_id is None and self.slot.initial.set:
-            self.go_to(self.slot.initial, "initial position")  # the view tracking starts from
+            self.go_to(self.slot.initial, "home position")  # the view tracking starts from
 
     def select_at(self, x: float, y: float) -> tuple[int | None, str]:
         """Lock onto the person at a point of the picture (0..1 coordinates)."""
@@ -331,7 +335,7 @@ class CameraSession:
             if dist(pick) > 0.15 ** 2:
                 return None, "nobody there"
         if self.zones.get(pick["id"]) == "halting":
-            return None, "that person is inside a tracking halting area"
+            return None, "that person is inside a no-tracking area"
         self.manual_at = time.monotonic()
         self.drop_cue()  # the operator's pick wins over a microphone still waiting for its person
         self.select_id(pick["id"])
@@ -394,11 +398,11 @@ class CameraSession:
         self.go_to_manually(View(set=True, pan=pan, tilt=tilt, zoom=pose.zoom), "click centering")
 
     def show(self, what: str, index: int = 0) -> None:
-        """The View buttons: show the initial position, a shooting range edge or an area."""
+        """The Go to buttons: show the home position, a pan/tilt limit or an area."""
         slot = self.slot
         if what == "initial":
             if not slot.initial.set:
-                raise ValueError("no initial position captured yet")
+                raise ValueError("no home position captured yet")
             view = slot.initial
         elif what in EDGES:  # put that edge of the picture on the limit
             pose = self.require_pose()
@@ -408,7 +412,7 @@ class CameraSession:
             view = View(set=True, pan=pan, tilt=tilt, zoom=pose.zoom)
         else:
             view = rules.view_for_area(self._area(what, index), self.lens)
-        self.go_to_manually(view, f"view {what.replace('_', ' ')}" + (f" {index + 1}" if what in ("fixed", "exclusion", "halting") else ""))
+        self.go_to_manually(view, f"go to {VIEW_NAMES.get(what, what.replace('_', ' '))}" + (f" {index + 1}" if what in ("fixed", "exclusion", "halting") else ""))
 
     def go_to_manually(self, view: View, reason: str) -> None:
         """An operator-requested absolute move; during tracking it counts as a manual operation."""
@@ -419,8 +423,8 @@ class CameraSession:
         self.go_to(view, reason)
 
     def recall_preset(self, number: int) -> None:
-        """Recall camera preset `number` (1.., like BirdUI). Camera Preset Link decides what
-        tracking does: On = start tracking with its App Settings once there, Off = stop
+        """Recall camera preset `number` (1.., like BirdUI). The preset action decides what
+        tracking does: On = start tracking with its profile once there, Off = stop
         tracking, blank = like any manual operation."""
         if not 1 <= number <= PRESETS:
             raise ValueError(f"preset number must be 1..{PRESETS}")
@@ -428,9 +432,9 @@ class CameraSession:
         link = self.cfg.preset_links.get(number, PresetLink())
         then_track = link.auto_tracking == "on"
         if link.auto_tracking == "off":
-            self.set_tracking(False, f"preset {number} recalled (Camera Preset Link: Off)")
+            self.set_tracking(False, f"preset {number} recalled (preset action: stop tracking)")
         elif then_track:
-            self.set_tracking(False, f"preset {number} recalled (Camera Preset Link: On)")
+            self.set_tracking(False, f"preset {number} recalled (preset action: start tracking)")
             self.select_id(None)
             self.set_slot(link.slot)
         elif self.tracking:
@@ -483,7 +487,7 @@ class CameraSession:
             self.paused, self.still_since = True, None
             self._event("tracking", f"{what}: tracking paused until the camera is still")
         else:
-            self.set_tracking(False, f"{what} (Restart Tracking After Manual Operation is off)")
+            self.set_tracking(False, f"{what} (Resume after a manual move is off)")
 
     def _spawn(self, coro, what: str, on_error=None) -> None:
         """Run a camera command in the background; failures go to the log."""
@@ -621,7 +625,7 @@ class CameraSession:
         slot = self.slot
         halting = rules.halting_area_of(slot, person)
         if halting is not None:
-            self._release(now, f"person {person.id} entered tracking halting area {halting + 1}: tracking stopped")
+            self._release(now, f"person {person.id} entered no-tracking area {halting + 1}: tracking stopped")
             return
         self._check_fixed(person, slot)
         self.head.update(captured, person.pan, person.tilt)
@@ -645,7 +649,7 @@ class CameraSession:
         if self.fixed is not None:
             if slot.fixed_areas[self.fixed].contains(person.pan, person.tilt, FIXED_EXIT_MARGIN):
                 return
-            self._event("target", f"target left fixed viewing angle area {self.fixed + 1}: tracking")
+            self._event("target", f"target left fixed shot area {self.fixed + 1}: tracking")
             self.fixed = None
             self.controller.hold()
             return
@@ -654,9 +658,9 @@ class CameraSession:
         i = rules.fixed_area_of(slot, person)
         if i is not None:
             self.fixed = i
-            self._event("target", f"target in fixed viewing angle area {i + 1}: angle fixed")
+            self._event("target", f"target in fixed shot area {i + 1}: fixed shot")
             if self.tracking:
-                self.go_to(rules.view_for_area(slot.fixed_areas[i], self.lens), f"fixed viewing angle area {i + 1}")
+                self.go_to(rules.view_for_area(slot.fixed_areas[i], self.lens), f"fixed shot area {i + 1}")
 
     def _reacquire(self, msg: dict, pose: Pose, captured: float) -> dict | None:
         """The target's ID vanished (missed detections, hidden, walked out of the picture):
@@ -763,7 +767,7 @@ class CameraSession:
         if (slot.lost_action == "return" and slot.initial.set and not self.went_home
                 and now - self.lost_since >= slot.return_after and not self._holding_back()):
             self.went_home = True
-            self.go_to(slot.initial, "initial position")
+            self.go_to(slot.initial, "home position")
         if self.target_id is not None and slot.auto_select.enabled and now - self.last_seen > self.cfg.refind_window:
             self._event("target", f"stopped looking for person {self.target_id}: auto select picks the next")
             self.target_id = None
@@ -792,7 +796,7 @@ class CameraSession:
         self.move = None
         self.quiet_until = now + QUIET_AFTER_MOVE
         if m.then_track:
-            self.set_tracking(True, f"{m.reason} reached (Camera Preset Link: On)", start_at_initial=False)
+            self.set_tracking(True, f"{m.reason} reached (preset action: start tracking)", start_at_initial=False)
 
     def _check_manual(self, now: float) -> None:
         """Notice someone else moving the camera (vMix, a joystick, BirdUI): a manual operation."""

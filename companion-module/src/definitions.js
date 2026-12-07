@@ -5,10 +5,10 @@ const { messages, PAN_MAX, PRESETS } = require('./visca')
 
 const STATE_LABELS = {
 	idle: 'Off',
-	no_target: 'No target selected',
+	no_target: 'No target',
 	searching: 'Searching',
 	tracking: 'Tracking',
-	angle_fixed: 'Angle Fixed',
+	angle_fixed: 'Fixed shot',
 	lost: 'Target lost',
 	no_video: 'No video',
 }
@@ -322,19 +322,19 @@ function actions(self, base) {
 
 		// --- TrackXen (while it runs and has this camera) ---
 		tx_tracking: {
-			name: 'TrackXen: Auto Tracking',
-			options: [{ type: 'dropdown', id: 'on', label: 'Auto Tracking', default: 'toggle', choices: ON_OFF_TOGGLE }],
+			name: 'TrackXen: Auto tracking',
+			options: [{ type: 'dropdown', id: 'on', label: 'Auto tracking', default: 'toggle', choices: ON_OFF_TOGGLE }],
 			callback: ({ options }) =>
-				linked('Auto Tracking', () => {
+				linked('Auto tracking', () => {
 					const on = options.on === 'toggle' ? !tracking().tracking : options.on === 'on'
 					return self.link.command({ type: 'tracking', on })
 				}),
 		},
 		tx_app_settings: {
-			name: 'TrackXen: App Settings 1-5',
-			options: [{ type: 'number', id: 'slot', label: 'App Settings (1-5)', min: 1, max: 5, default: 1 }],
+			name: 'TrackXen: Profile 1-5',
+			options: [{ type: 'number', id: 'slot', label: 'Profile (1-5)', min: 1, max: 5, default: 1 }],
 			callback: ({ options }) =>
-				linked('App Settings', () => self.link.command({ type: 'slot', index: Math.round(Number(options.slot)) - 1 })),
+				linked('Profile', () => self.link.command({ type: 'slot', index: Math.round(Number(options.slot)) - 1 })),
 		},
 		tx_clear_target: {
 			name: 'TrackXen: let go of the target',
@@ -372,14 +372,14 @@ function actions(self, base) {
 				}),
 		},
 		tx_view_initial: {
-			name: "TrackXen: go to the camera's initial position",
+			name: "TrackXen: go to the camera's home position",
 			options: [],
-			callback: () => linked('Initial position', () => self.link.command({ type: 'view', what: 'initial' })),
+			callback: () => linked('Home position', () => self.link.command({ type: 'view', what: 'initial' })),
 		},
 		tx_stop_all: {
 			name: 'TrackXen: STOP ALL',
 			description:
-				'Auto Tracking off and every camera stopped. This camera is also stopped directly, with or without TrackXen.',
+				'Auto tracking off and every camera stopped. This camera is also stopped directly, with or without TrackXen.',
 			options: [],
 			callback: () => {
 				self.control.stop()
@@ -422,7 +422,7 @@ function feedbacks(self, base) {
 		},
 		tx_tracking: {
 			type: 'boolean',
-			name: 'TrackXen: Auto Tracking is on',
+			name: 'TrackXen: Auto tracking is on',
 			defaultStyle: { bgcolor: combineRgb(0, 140, 50), color: white },
 			options: [],
 			callback: () => Boolean(cam() && cam().tracking),
@@ -444,9 +444,9 @@ function feedbacks(self, base) {
 		},
 		tx_app_settings: {
 			type: 'boolean',
-			name: 'TrackXen: App Settings N is in use',
+			name: 'TrackXen: Profile N is in use',
 			defaultStyle: { bgcolor: combineRgb(230, 120, 0), color: white },
-			options: [{ type: 'number', id: 'slot', label: 'App Settings (1-5)', min: 1, max: 5, default: 1 }],
+			options: [{ type: 'number', id: 'slot', label: 'Profile (1-5)', min: 1, max: 5, default: 1 }],
 			callback: ({ options }) => Boolean(cam() && cam().slot === Math.round(Number(options.slot)) - 1),
 		},
 		tx_on_air: {
@@ -477,14 +477,14 @@ function feedbacks(self, base) {
 const VARIABLES = [
 	{ variableId: 'camera', name: 'Camera: answering / not answering' },
 	{ variableId: 'trackxen', name: 'TrackXen: linked, not running, ...' },
-	{ variableId: 'tracking', name: 'TrackXen: Auto Tracking (On / Off)' },
+	{ variableId: 'tracking', name: 'TrackXen: Auto tracking (On / Off)' },
 	{ variableId: 'state', name: 'TrackXen: tracking status' },
 	{ variableId: 'target', name: 'TrackXen: target number' },
-	{ variableId: 'app_settings', name: 'TrackXen: App Settings in use (1-5)' },
-	{ variableId: 'app_settings_name', name: 'TrackXen: name of the App Settings in use' },
+	{ variableId: 'app_settings', name: 'TrackXen: Profile in use (1-5)' },
+	{ variableId: 'app_settings_name', name: 'TrackXen: name of the profile in use' },
 	...[1, 2, 3, 4, 5].map((n) => ({
 		variableId: `app_settings_name_${n}`,
-		name: `TrackXen: name of App Settings ${n}`,
+		name: `TrackXen: name of profile ${n}`,
 	})),
 	{ variableId: 'on_air', name: 'TrackXen: on air (On air / Off air)' },
 	{ variableId: 'pan', name: 'TrackXen: pan in degrees' },
@@ -515,7 +515,7 @@ function variableValues(self) {
 		zoom_speed: String(self.zoomSpeed),
 		last_preset: self.control.lastPreset ? String(self.control.lastPreset) : '',
 	}
-	for (let n = 1; n <= 5; n++) values[`app_settings_name_${n}`] = names[n - 1] || `App Settings ${n}`
+	for (let n = 1; n <= 5; n++) values[`app_settings_name_${n}`] = names[n - 1] || `Profile ${n}`
 	return values
 }
 
@@ -645,7 +645,7 @@ function presets(self, base) {
 	button(
 		'tx_tracking',
 		'TrackXen',
-		'Auto Tracking on/off',
+		'Auto tracking on/off',
 		'AUTO\\nTRACKING',
 		[{ actionId: 'tx_tracking', options: { on: 'toggle' } }],
 		[],
@@ -673,7 +673,7 @@ function presets(self, base) {
 		button(
 			`tx_app_settings_${n}`,
 			'TrackXen',
-			`App Settings ${n}`,
+			`Profile ${n}`,
 			v(`app_settings_name_${n}`),
 			[{ actionId: 'tx_app_settings', options: { slot: n } }],
 			[],
@@ -693,8 +693,8 @@ function presets(self, base) {
 	button(
 		'tx_view_initial',
 		'TrackXen',
-		'Initial position',
-		'INITIAL\\nPOSITION',
+		'Go to the home position',
+		'GO\\nHOME',
 		[{ actionId: 'tx_view_initial', options: {} }],
 		[],
 		[unavailable],

@@ -1,4 +1,4 @@
-"""Tracking settings ("App Settings"): 5 named slots per camera.
+"""Tracking settings: 5 named profiles per camera (the code calls them slots).
 
 Every area is a rectangle in room angles (pan/tilt degrees), so it stays fixed to the room
 while the camera moves. Ranges: docs/features.md.
@@ -7,6 +7,7 @@ while the camera moves. Ranges: docs/features.md.
 from __future__ import annotations
 
 import dataclasses
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -132,7 +133,7 @@ def _areas() -> list[Area]:
 
 
 class AppSettings(FiniteModel):
-    """One of the 5 App Settings slots."""
+    """One of the 5 profiles (slots)."""
 
     name: str = Field("", max_length=40)
     # Step 1: pan/tilt operation control
@@ -162,6 +163,13 @@ class AppSettings(FiniteModel):
     registered_faces: bool = False
     # On-air motion: calmer while live on Program
     on_air: OnAir = Field(default_factory=OnAir)
+
+    @field_validator("name")
+    @classmethod
+    def _old_default_name(cls, v: str) -> str:
+        """Profiles were called "App Settings": a name never changed from that default follows the new one."""
+        m = re.fullmatch(r"App Settings (\d)", v)
+        return f"Profile {m.group(1)}" if m else v
 
     @field_validator("fixed_areas", "exclusion_areas", "halting_areas")
     @classmethod
@@ -193,20 +201,20 @@ class AppSettings(FiniteModel):
         """
         out = []
         if self.priority_area.enabled and any(a.enabled for a in self.fixed_areas):
-            out.append("A priority display area and fixed viewing angle areas can't be used together.")
+            out.append("A keep-in-shot area and fixed shot areas can't be used together.")
         r = self.shooting_range
         if r.enabled:
             if self.initial.set and not (r.left <= self.initial.pan <= r.right and r.bottom <= self.initial.tilt <= r.top):
-                out.append("The initial position is outside the shooting range.")
+                out.append("The home position is outside the pan/tilt limits.")
             for i, a in enumerate(self.fixed_areas):
                 if a.enabled and not (r.left <= a.left and a.right <= r.right and r.bottom <= a.bottom and a.top <= r.top):
-                    out.append(f"Fixed viewing angle area {i + 1} is outside the shooting range.")
+                    out.append(f"Fixed shot area {i + 1} is outside the pan/tilt limits.")
         if lens and self.initial.set:
             home = view_area(self.initial, lens)
             if self.priority_area.enabled and not inside(self.priority_area, home):
-                out.append("The priority display area is outside the initial position's view.")
+                out.append("The keep-in-shot area is outside the home position's view.")
             if self.auto_select.enabled and self.auto_select.area.enabled and not inside(self.auto_select.area, home):
-                out.append("The auto select area is outside the initial position's view.")
+                out.append("The pick area is outside the home position's view.")
         return out
 
 
@@ -243,7 +251,7 @@ def merge(data: dict, patch: dict) -> None:
 
 
 def default_slots() -> list[AppSettings]:
-    return [AppSettings(name=f"App Settings {i + 1}") for i in range(SLOTS)]
+    return [AppSettings(name=f"Profile {i + 1}") for i in range(SLOTS)]
 
 
 class PresetLink(FiniteModel):

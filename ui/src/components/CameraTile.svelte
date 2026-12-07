@@ -72,11 +72,11 @@
   <header>
     <span class="num" class:active={camera.tracking}>{index + 1}</span>
     <span class="name">{camera.name}</span>
-    {#if camera.on_air}<span class="badge live-badge" title={camera.on_air_manual === null ? "On Program in vMix" : "On air (manual switch)"}>LIVE</span>{/if}
+    {#if camera.on_air}<span class="badge live-badge" title={camera.on_air_manual === null ? "On Program in vMix" : "On air (manual switch)"}>ON AIR</span>{/if}
     {#if camera.state !== "idle"}<span class="badge state-{camera.state}">{STATE_TEXT[camera.state] ?? camera.state}</span>{/if}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <span class="auto" onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
-      <span class="dim">Auto Tracking</span>
+      <span class="dim">Auto tracking</span>
       <Toggle checked={camera.tracking} onchange={(on) => live.send({ type: "tracking", camera: camera.id, on })} />
     </span>
   </header>
@@ -87,7 +87,7 @@
   <VideoCanvas {camera} />
   <div class="info mono">
     <span>{camera.pose ? `Pan ${fmt(camera.pose.pan)}°  Tilt ${fmt(camera.pose.tilt)}°  FOV ${fmt(camera.pose.hfov)}°` : "no position"}</span>
-    <span>{camera.target !== null ? `Target ${camera.target}` : "No target"} · {camera.tracks.length} people</span>
+    <span>{camera.target !== null ? `Target: person ${camera.target}` : "No target"} · {camera.tracks.length === 1 ? "1 person" : `${camera.tracks.length} people`}</span>
   </div>
   {#if !focused}
     <button type="button" class="grip" aria-label="{camera.name}: box size (arrow keys)"

@@ -7,11 +7,11 @@ The app is called **TrackXen** (code package `trackxen`). Design decisions are i
 ```
 .venv\Scripts\python tools\sim_camera.py        (window 1: a virtual P400 with NDI video)
 .venv\Scripts\python -m trackxen --sim          (window 2: TrackXen)
-open http://127.0.0.1:8090                       (the UI; /test is the simple Phase 2 page)
+open http://127.0.0.1:8090                       (the UI; /test is the simple test view)
 .venv\Scripts\python tools\sim_test.py          (optional: automatic 30 s tracking test)
 .venv\Scripts\python tools\sim_scenarios.py     (optional: the tracking rules end to end, 10 scenarios)
 .venv\Scripts\python tools\sim_load.py          (optional, with --sim-cameras 4: all cameras at once, measured)
-.venv\Scripts\python tools\get_face_models.py   (once per PC: the face models for Registered Face Tracking)
+.venv\Scripts\python tools\get_face_models.py   (once per PC: the face models for Known faces)
 .venv\Scripts\python tools\hardware_test.py     (measure the PC, recommend Light / Auto / HYPER)
 .venv\Scripts\python tools\motion_bench.py --check   (pan/tilt smoothness in virtual time, about 10 s)
 .venv\Scripts\python -m pytest                  (484 tests)
@@ -1314,6 +1314,16 @@ TrackXen runs.
   type-check against `@companion-module/base`; the built package was run as Companion runs it (a child
   process over IPC) and its buttons drove the fake camera and TrackXen. TrackXen: tests for
   `/api/companion` (`test_app.py`, `test_server.py`). The release build attaches the module's .tgz.
+
+## 2026-12-07: plain words in the UI
+
+The UI, the event log, the docs and the Companion module's labels use plain words instead of the vendor
+terms (decisions.md, "2026-12-07: plain words in the UI", has the whole list). Ids and the API are
+unchanged. Also: a profile still named "App Settings N" reads "Profile N"; the camera box says "1 person",
+not "1 people"; the status bar and Statistics show camera names and readable states instead of `cam2`
+and `no_target`; the target shows as "Person 3"; the "Phase 2 test page" link is "Simple test view";
+the troubleshooting table pointed at the wrong setup page for "Resume after a manual move" (page 3, not 4).
+Tests: pytest, svelte-check, the Companion tests.
 
 ## Audits
 

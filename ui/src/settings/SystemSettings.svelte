@@ -75,7 +75,7 @@
 </div>
 <UpdateSettings />
 <h2 class="section">Show file</h2>
-<p class="dim">The whole setup in one file: cameras, App Settings, preset links, vMix and audio-follow. Keep one per
+<p class="dim">The whole setup in one file: cameras, profiles, preset actions, vMix and audio follow. Keep one per
   venue and load it there. Registered faces themselves are not in it (they stay on this PC).</p>
 <a class="button" href="/api/show" download>Save setup to a file</a>
 <div class="load">
@@ -128,7 +128,7 @@
   <button disabled={!faces.list.length} onclick={() => (confirmWipe = true)}>Delete all face data…</button>
 {/if}
 <h2 class="section">Tools</h2>
-<p><a href="/test" target="_blank" rel="noopener">Phase 2 test page</a> (simple single-camera view)</p>
+<p><a href="/test" target="_blank" rel="noopener">Simple test view</a> (one camera, for troubleshooting)</p>
 <p class="dim">TrackXen is open source under the AGPL-3.0 licence (it uses Ultralytics YOLO models).
   Face recognition: OpenCV YuNet and SFace (OpenCV model zoo). NDI® is a registered trademark of Vizrt NDI AB.</p>
 

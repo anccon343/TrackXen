@@ -35,3 +35,44 @@ decisions in decisions.md"). Only decision 4 is still open: it is checked on a P
     (image preparation and detection in parallel) brings it down. **Decision: done at once.** Result
     the same day: 8-17 ms with four cameras, measured exactly. The "31 ms" came from a Windows clock
     that only ticks every 15.6 ms; see progress.md.
+
+## 2026-12-07: plain words in the UI
+
+The UI's words were copied from a vendor's auto-tracking software ("App Settings", "Halting Area",
+"Angle Fixed", "Initialization"...): exact, but they say what the vendor's code does, not what the
+operator wants. **Decision: plain words, sentence case, one word per thing everywhere** (UI, event
+log, docs, Companion). The engine's ids and the API stay as they were (`slot`, `halting_areas`,
+`angle_fixed`, `initialize`...), so show files, Companion buttons and API scripts keep working. A
+profile still named "App Settings N" (the old default) is shown as "Profile N".
+
+| Was | Now |
+|-----|-----|
+| App Settings 1-5 | Profile 1-5 |
+| Setting Wizard / Settings pages | Guided setup / Edit profile |
+| Initialization | Reset… (dialog "Reset to defaults"); for the preset table: Clear all |
+| App Running | Tracking |
+| Target Clear | Let go |
+| Angle Fixed (state) | Fixed shot |
+| LIVE / Program / while live / On-Air Motion | ON AIR / on air ("Program" only for vMix itself) |
+| Mouse: Tracking Target Select, Click Centering, Silhouette Manipulation, Set Area | Click in picture: Pick the target, Center there, Move silhouette, Edit areas |
+| Silhouette View | Show silhouette |
+| View (moves the camera) / View Initial Position | Go to / Go home |
+| Initial Position | Home position |
+| Shooting Range, Pan/Tilt Operation Control | Pan/tilt limits |
+| Fix Tilt Operation | Keep tilt fixed |
+| Tracking Target Auto Select, Auto Select, Tracking Start Time, Auto Select Area | Picking the target, Pick automatically, Wait before picking, Pick area |
+| Restart Tracking After Manual Operation | Resume after a manual move |
+| Auto Select Exclusion Area | Ignore area |
+| Tracking Halting Area | No-tracking area |
+| Pan/Tilt Halting Area (the dead zone) | Still zone |
+| Priority Display Area | Keep-in-shot area |
+| Fixed Viewing Angle Area | Fixed shot area |
+| Composition, Display Position, Display Size | Framing, Face position, Person size |
+| Tracking Sensitivity, Pan/Tilt Smoothness | Sensitivity, Smoothness |
+| Multi-Person, Face Direction, Sit/Stand | Groups, Looking direction, Sitting and standing |
+| Registered Face Tracking | Known faces (switch: Follow known faces) |
+| Camera Preset Link (On / Off) | Preset actions, page "Camera presets" (Start / Stop) |
+| Settings: Clear | Discard changes |
+
+The two "halting areas" were the worst: one is a place in the room where nobody is followed, the other
+the quiet zone around the target in the picture. They are now two different words.

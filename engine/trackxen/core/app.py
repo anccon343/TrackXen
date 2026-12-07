@@ -184,7 +184,7 @@ class App:
     async def apply_config(self, config: AppConfig, whole: bool = False) -> None:
         """Save new settings and restart the cameras and vision with them (cameras are stopped first).
 
-        App Settings, faces, preset links, detection thresholds, vMix and audio settings are edited
+        profiles, faces, preset actions, detection thresholds, vMix and audio settings are edited
         live through commands, so the running ones are kept (a settings page may hold an older copy
         of them) unless `whole` (loading a show file) replaces everything. One apply at a time; the
         new settings are in place before anything is awaited, so commands meanwhile change those.
@@ -224,7 +224,7 @@ class App:
         await self._stop_worker()
         if not same_cameras:
             await self._close_links(closing)
-            if not whole:  # camera commands meanwhile (App Settings, vMix input, faces) went to the old settings
+            if not whole:  # camera commands meanwhile (profiles, vMix input, faces) went to the old settings
                 new = {c.id: c for c in config.cameras}
                 for s in closing:
                     if s.cfg.id in new:
@@ -716,9 +716,9 @@ class App:
         elif kind == "preset_links_reset":
             session.cfg.preset_links = {}
             session.settings_rev += 1
-        elif kind == "slot":  # App Settings 1..5 (index 0..4)
+        elif kind == "slot":  # profile 1..5 (index 0..4)
             session.set_slot(index)
-        elif kind == "slot_settings":  # partial App Settings change, live; kept after "save"
+        elif kind == "slot_settings":  # partial profile change, live; kept after "save"
             slot = session.update_slot(cmd["settings"], cmd.get("slot"))  # (may change other values too)
             return {"ok": True, "problems": slot.problems(session.lens), "settings": slot.model_dump()}
         elif kind == "framing":  # composition values (older pages send these directly)
@@ -738,7 +738,7 @@ class App:
                                         zoom=float(cmd.get("zoom", pose.zoom))), "manual position")
         elif kind == "click_center":
             session.click_center(float(cmd["x"]), float(cmd["y"]))
-        elif kind == "initialize":  # "slot" (the selected App Settings) or "all"
+        elif kind == "initialize":  # "slot" (the selected profile) or "all"
             session.initialize("all" if cmd.get("scope") == "all" else "slot")
         elif kind == "save":  # Save: changes made on the tracking screen are kept
             if self.config_path:
@@ -749,7 +749,7 @@ class App:
         return {"ok": True}
 
     def slots(self, camera: str) -> dict:
-        """The camera's App Settings and preset links, for the settings pages."""
+        """The camera's profiles and preset actions, for the settings pages."""
         session = self.sessions[camera]
         cfg = session.cfg
         return {"active": cfg.active_slot, "rev": session.settings_rev,

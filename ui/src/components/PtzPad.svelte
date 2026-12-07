@@ -28,15 +28,15 @@
       <button {...hold(0, 0, -1)}>W</button>
     </div>
   </div>
-  <label>Pan/Tilt speed <NumberSlider value={speed} min={1} max={18} onchange={(v) => (speed = v)} /></label>
+  <label>Pan/tilt speed <NumberSlider value={speed} min={1} max={18} onchange={(v) => (speed = v)} /></label>
   <label>Zoom speed <NumberSlider value={zoomSpeed} min={1} max={8} onchange={(v) => (zoomSpeed = v)} /></label>
   <div class="presets">
     {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as n}
       <button onclick={() => live.send({ type: "preset", camera, number: n })}>{n}</button>
     {/each}
   </div>
-  <p class="hint">Moving the camera here while tracking counts as a manual operation: tracking stops unless
-    "Restart Tracking After Manual Operation" is on (Setting Wizard → Tracking Target Auto Select). Presets follow the Camera Preset Link.</p>
+  <p class="hint">Moving the camera here while tracking counts as a manual move: tracking stops unless
+    "Resume after a manual move" is on (Guided setup → Picking the target). Presets do what their preset action says (Edit profile → Camera presets).</p>
 </div>
 
 <style>

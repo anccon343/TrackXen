@@ -12,8 +12,8 @@
 </script>
 
 <div class="toolbar">
-  <label class="mouse"><span class="dim">Mouse</span>
-    <select bind:value={ui.mouseMode} aria-label="Mouse operation">
+  <label class="mouse"><span class="dim">Click in picture</span>
+    <select bind:value={ui.mouseMode} aria-label="Click in picture">
       {#each MOUSE_MODES as m}<option value={m.id}>{m.label}</option>{/each}
     </select></label>
   <span class="grow"></span>
@@ -21,8 +21,8 @@
     <button title="Every camera box back to its automatic size" onclick={() => tileSizes.reset()}>Auto size</button>
   {/if}
   {#if camera}
-    <button disabled={!slot?.initial.set} title={slot?.initial.set ? `${camera.name}: go to the initial position` : "No initial position captured yet (Setting Wizard → Initial Position)"}
-            onclick={() => slots.command({ type: "view", what: "initial" }, false)}>View Initial Position</button>
+    <button disabled={!slot?.initial.set} title={slot?.initial.set ? `${camera.name}: go to the home position` : "No home position captured yet (Guided setup → Home position)"}
+            onclick={() => slots.command({ type: "view", what: "initial" }, false)}>Go home</button>
   {/if}
 </div>
 

@@ -18,17 +18,17 @@ conferences, panels.
 ## Features
 
 - **Tracking that holds on to the right person:** pose detection on the GPU (YOLO26-pose with
-  TensorRT, CUDA or the CPU), with auto select, a click to choose the target, and face recognition
+  TensorRT, CUDA or the CPU), picking the target by itself or with a click, and face recognition
   for registered people.
-- **Smooth camera moves:** a steady walk is followed in one movement, and **Pan/Tilt Smoothness**
+- **Smooth camera moves:** a steady walk is followed in one movement, and **Smoothness**
   sets how softly the camera starts, stops and changes speed. The joystick, Stream Deck and API moves
   are smoothed too; STOP ALL always stops at once.
-- **Areas fixed to the room:** shooting range, initial position, priority display area, fixed
-  viewing angles for a podium, auto select and exclusion areas, and halting areas.
-- **5 App Settings per camera:** complete tracking setups ("Sermon", "Worship", "Panel") switched
+- **Areas fixed to the room:** pan/tilt limits, home position, keep-in-shot area, fixed
+  shots for a podium, pick and ignore areas, and no-tracking areas.
+- **5 profiles per camera:** complete tracking setups ("Sermon", "Worship", "Panel") switched
   live, from Stream Deck, or by recalling a camera preset.
-- **Auto Framing:** groups of people, space in front of the face, closer when someone sits.
-- **Calm on air:** a camera on Program (vMix tally, or the On Air switch) moves calmly and doesn't jump
+- **Auto framing:** groups of people, space in front of the face, closer when someone sits.
+- **Calm on air:** a camera on Program (vMix tally, or the On air switch) moves calmly and doesn't jump
   to a new target.
 - **Run from anywhere on the network:** the PC, a tablet or a phone, with an optional PIN.
 - **Built for a live show:** a red STOP ALL on every screen, a watchdog that stops cameras when the
@@ -37,7 +37,7 @@ conferences, panels.
   tracking buttons come alive when TrackXen runs. An HTTP API for other tools.
 - **Updates from GitHub** inside the program: Settings → System → Updates.
 
-![The Setting Wizard: the pages in four groups beside the camera picture](docs/images/setting-wizard.png)
+![The Guided setup: the pages in four groups beside the camera picture](docs/images/setting-wizard.png)
 
 ## What you need
 
@@ -54,7 +54,7 @@ conferences, panels.
    [latest release](https://github.com/anccon343/TrackXen/releases/latest) and run it.
 2. On its first start TrackXen downloads NVIDIA's libraries for the PC's graphics card (about
    1.5 GB, once), then opens in the browser.
-3. Add the cameras on the welcome page, then set up a venue with the Setting Wizard.
+3. Add the cameras on the welcome page, then set up a venue with the Guided setup.
 
 New versions install from **Settings → System → Updates**. Every push to `main` builds a new release
 on GitHub (`.github/workflows/release.yml`).

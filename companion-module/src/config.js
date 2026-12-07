@@ -71,7 +71,7 @@ function configFields(base) {
 			type: 'checkbox',
 			id: 'route',
 			label:
-				'While TrackXen runs, move the camera and recall presets through TrackXen (smoothed moves, Camera Preset Link)',
+				'While TrackXen runs, move the camera and recall presets through TrackXen (smoothed moves, preset actions)',
 			width: 12,
 			default: true,
 		},

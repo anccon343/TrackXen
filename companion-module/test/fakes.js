@@ -147,7 +147,7 @@ function camera(id, host, fields = {}) {
 		state: 'idle',
 		target: null,
 		slot: 0,
-		slot_names: ['Sermon', 'Worship', 'Panel', 'App Settings 4', 'App Settings 5'],
+		slot_names: ['Sermon', 'Worship', 'Panel', 'Profile 4', 'Profile 5'],
 		on_air: false,
 		on_air_manual: null,
 		audio_follow: false,

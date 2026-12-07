@@ -78,7 +78,7 @@
   }
 </script>
 
-<div class="row"><span>Registered Face Tracking</span>
+<div class="row"><span>Follow known faces</span>
   <Toggle checked={slot.registered_faces} onchange={(on) => slots.patch({ registered_faces: on })} /></div>
 <p class="help">On: only the registered faces switched on below are picked as the target, also after the target is lost.
   If several appear at once, the highest one in the list wins; once someone is tracked, a higher one appearing doesn't take over.</p>

@@ -1,11 +1,11 @@
 # TrackXen user guide
 
 TrackXen points up to four BirdDog P400 cameras at the people on stage by itself: each camera
-follows its own person, and moves calmer while it is live in vMix. This guide is for running it; every setting is described in
+follows its own person, and moves calmer while it is on air in vMix. This guide is for running it; every setting is described in
 [features.md](features.md), and the development notes are in `development/`.
 
 **Safety first:** the red **STOP ALL** button (top right, on every screen except the PIN screen)
-switches Auto Tracking and Audio follow off on every camera and stops every camera at once. Keep a
+switches Auto tracking and Audio follow off on every camera and stops every camera at once. Keep a
 person near it whenever TrackXen moves cameras in front of people. After STOP ALL, switch Audio follow
 on again per camera (tracking panel) when you want it. If the button can't reach TrackXen, a message
 says so: press it again.
@@ -42,7 +42,7 @@ and publishes it as a release named after its build number. The installed TrackX
    with it; a file that doesn't match is not used.
 3. **Install now… → Stop TrackXen and install:** TrackXen closes (every camera stops), the setup
    program installs the new version and starts TrackXen again, in about a minute. Reload the page
-   then. Not while a camera is live: TrackXen refuses while vMix (or the On Air switch) has one on air.
+   then. Not while a camera is on air: TrackXen refuses while vMix (or the On air switch) has one on air.
    An install "for all users" makes Windows ask to allow the setup program.
 
 A version built by hand (`packaging\build.ps1`) counts as build 0, so any GitHub build is newer.
@@ -111,7 +111,7 @@ their position 20 times a second over VISCA.
 
 ## 3. Everyday use (the Cameras page)
 
-- The pictures show what each camera sees. A red border and **LIVE** = that camera is on
+- The pictures show what each camera sees. A red border and **ON AIR** = that camera is on
   Program in vMix.
 - **Box size:** drag a camera box's bottom-right corner (or click the corner and use the arrow keys).
   - The picture always shows whole, in the camera's own shape, and a box never grows past the view.
@@ -121,95 +121,95 @@ their position 20 times a second over VISCA.
   - Double-click a picture to show only that camera, large; double-click again for all of them.
   - On a phone the boxes are as wide as the screen and the page scrolls.
 - Click a camera to control it on the right. The **Tracking** tab starts with what you need during a
-  service: **Auto Tracking** on/off (also on each picture's header), the **Status** (No target
-  selected, Searching, Tracking, Angle Fixed, Target lost) and the target; then On Air and Audio
-  follow; then the App Settings. **Save** stays at the bottom of the panel.
-- Above the pictures: the **Mouse** mode (what a click in the picture does) and **View Initial
-  Position** for the selected camera. The camera list on the left appears from two cameras on.
-- **Pick the person** by clicking them in the picture ("Tracking Target Select" mouse mode). With Auto
-  Select or registered faces switched on, TrackXen picks by itself.
-- **App Settings 1-5:** five complete tracking setups per camera (for example "Sermon", "Worship",
+  service: **Auto tracking** on/off (also on each picture's header), the **Status** (No target,
+  Searching, Tracking, Fixed shot, Target lost) and the target; then On air and Audio
+  follow; then the profile. **Save** stays at the bottom of the panel.
+- Above the pictures: **Click in picture** (what a click in the picture does) and **Go home** for the
+  selected camera. The camera list on the left appears from two cameras on.
+- **Pick the person** by clicking them in the picture (Click in picture: "Pick the target"). With Pick
+  automatically or known faces switched on, TrackXen picks by itself.
+- **Profiles 1-5:** five complete tracking setups per camera (for example "Sermon", "Worship",
   "Panel"). Switch with the five buttons; changes work at once and **Save** keeps them. Other saves
   (faces, connections, a vMix input, Apply in Settings) also keep the changes made so far.
-- The **PTZ** tab moves the camera by hand; its moves start and stop softly by Pan/Tilt Smoothness
+- The **PTZ** tab moves the camera by hand; its moves start and stop softly by Smoothness
   (section 4). Moving a camera by hand (here, in vMix, with a joystick) stops tracking, unless
-  "Restart Tracking After Manual Operation" is on (wizard: Tracking Target Auto Select).
+  "Resume after a manual move" is on (Guided setup: Picking the target).
 
-## 4. Setting up a venue: the Setting Wizard
+## 4. Setting up a venue: the Guided setup
 
-Press **Setting Wizard** (or **Settings pages** to jump to one page). Each page has the camera picture
+Press **Guided setup** (or **Edit profile** to jump to one page). Each page has the camera picture
 with pan, tilt and zoom sliders around it. The frames you draw stay fixed to the room, even when
 the camera moves.
 
 The ten pages are in four groups. **Next** goes through the main steps (1, 2, 3 and 6),
 which are enough for most venues; tick **Optional steps too** to go through all ten. The list on the
-left always shows every page: ✓ = in use, ! = a main step still to do (the initial position).
+left always shows every page: ✓ = in use, ! = a main step still to do (the home position).
 
-**Picture area**
-1. **Pan/Tilt Operation Control:** stop tilting (Fix Tilt), and the **shooting range**: move the
+**Where the camera looks**
+1. **Pan/tilt limits:** stop tilting (Keep tilt fixed), and the **pan/tilt limits**: move the
    camera to each limit and press Capture.
-2. **Initial Position:** the view tracking starts from; when the person is lost, keep the view or go
+2. **Home position:** the view tracking starts from; when the person is lost, keep the view or go
    back here after a few seconds.
 
-**Choosing the target**
-3. **Tracking Target Auto Select:** someone standing in the auto select area for the start time
-   becomes the target. Also "Restart Tracking After Manual Operation".
-4. **Auto Select Exclusion Areas** (optional): posters, photos and screens with people on them are
+**Who is followed**
+3. **Picking the target:** someone standing in the pick area for the start time
+   becomes the target. Also "Resume after a manual move".
+4. **Ignore areas** (optional): posters, photos and screens with people on them are
    never picked.
-5. **Tracking Halting Areas** (optional): for example the seats of people waiting their turn: someone
+5. **No-tracking areas** (optional): for example the seats of people waiting their turn: someone
    walking in there is let go, and nobody there is picked.
 
-**Framing and movement**
-6. **Composition:** where the head sits in the picture (drag the silhouette), how big the person is,
-   the quiet zone (Pan/Tilt Halting Area), sensitivity, **Pan/Tilt Smoothness** (below), and the
-   calmer motion while live (On-Air Motion).
-7. **Priority Display Area** (optional; always kept in the picture, for example a screen) or **Fixed
-   Viewing Angle Areas** (a podium: while the person stands inside, the shot stays still).
-8. **Auto Framing** (optional): Multi-Person (frame the speaker with the people next to them), Face
-   Direction (leave space in front of the face), Sit/Stand (closer when the person sits).
+**How the shot looks**
+6. **Framing:** where the face sits in the picture (move the silhouette), how big the person is,
+   the still zone (where small movements are ignored), sensitivity, **Smoothness** (below), and
+   the calmer motion on air.
+7. **Keep-in-shot area** (optional; always kept in the picture, for example a screen) or **fixed
+   shot areas** (a podium: while the person stands inside, the shot stays still).
+8. **Auto framing** (optional): Groups (frame the speaker with the people next to them), Looking
+   direction (leave space in front of the face), Sitting and standing (closer when the person sits).
 
 **Extras**
-9. **Registered Face Tracking** (optional): register up to 7 faces per camera; only those people are
+9. **Known faces** (optional): register up to 7 faces per camera; only those people are
    followed. Ask people first; the data stays on this PC.
-10. **Camera Preset Link** (optional): what tracking does after a camera preset is recalled.
+10. **Preset actions** (optional): what tracking does after a camera preset is recalled.
 
-### Pan/Tilt Smoothness
+### Smoothness
 
-**Composition → Pan/Tilt Smoothness**, 1-10 per App Settings, default 5: on the wizard's Composition
-page and on the Cameras page under Tracking Sensitivity.
+**Framing → Smoothness**, 1-10 per profile, default 5: on the setup's Framing
+page and on the Cameras page under Sensitivity.
 
 - **Higher is softer:** starts, stops and speed changes are gentler. The camera follows the person's
   walking speed smoothed over a longer time and keeps a speed step longer before it changes to the
   next; above 5 it also builds the acceleration up gradually (an S-curve) and accelerates less (at
   10: three quarters as hard).
 - **1 is the liveliest:** the camera reacts at once to every change of the person's speed.
-- **Off air and on air.** On-Air Motion still works on top of it: while live, its slower top speed,
-  softer starts and stops and bigger halting area come on top of the Smoothness, so live stays calmer
+- **Off air and on air.** On air still works on top of it: on air, its slower top speed,
+  softer starts and stops and bigger still zone come on top of the Smoothness, so on air stays calmer
   than off air at the same level.
-- **It doesn't change** the top speed, how hard the camera corrects (Tracking Sensitivity) or the
-  Pan/Tilt Halting Area.
+- **It doesn't change** the top speed, how hard the camera corrects (Sensitivity) or the
+  Still zone.
 - **The cost of high values:** sudden moves are followed later, mostly in tight shots. Measured in
   the simulator with a person 15 m away in an 8-degree shot: when they stop and start again, 95 % of
   the time the head is within about 17 % of the picture of its position at 5 and 21 % at 10; a brisk
   walker (1.2 m/s) on a live G2, within about 7 % at 5 and 15 % at 10. In wide shots the difference is
   small.
-- A **lower Tracking Sensitivity** also calms a tight shot, but lags a fast walker more, and the
+- A **lower Sensitivity** also calms a tight shot, but lags a fast walker more, and the
   Smoothness adds to that lag: at sensitivity 3 in an 8-degree shot, a brisk walker is within about 7 %
   of the picture 95 % of the time at Smoothness 1 (as before), 10 % at 5 and 19 % at 10 (a G2: 13 % at
   5, 23 % at 10). Combine a low sensitivity with a low Smoothness in tight shots.
 - **When a walking person stops,** the camera eases to a stop a little past them (it follows the walk,
-  and the picture reaches TrackXen a moment late). Inside the Pan/Tilt Halting Area it stays there
-  instead of turning back; in a tight shot the overshoot is bigger than the halting area and it comes
-  back. At a **shooting range** edge it always comes back (one short, slow move), so the picture never
-  rests past the range, even when the person stops just inside it. A Display Size or Auto Zoom
+  and the picture reaches TrackXen a moment late). Inside the Still zone it stays there
+  instead of turning back; in a tight shot the overshoot is bigger than the still zone and it comes
+  back. At a **pan/tilt limits** edge it always comes back (one short, slow move), so the picture never
+  rests past the range, even when the person stops just inside it. A Person size or Auto zoom
   zoom-out there runs in one go while the camera pans back inside with it (the picture may show up to
-  about a halting area past the edge for the second or two of the zoom).
-- With the **Pan/Tilt Halting Area off**, a small quiet zone stays: 0.15 degrees (a G2: 0.46 degrees,
+  about a still zone past the edge for the second or two of the zoom).
+- With the **Still zone off**, a small quiet zone stays: 0.15 degrees (a G2: 0.46 degrees,
   from its slowest speed), so the tilt doesn't follow the bob of a walking head. On a G2 in a tight
   shot that costs a little framing: a slowly drifting person at 8 degrees is within about 6 % of the
   picture 95 % of the time, against 4 % before (with 44 instead of 122 starts a minute).
 
-**The arrow buttons** (PTZ tab, and around the wizard's picture) are smoothed by the same setting:
+**The arrow buttons** (PTZ tab, and around the setup's picture) are smoothed by the same setting:
 TrackXen ramps the pan and tilt speed up and down along an S-curve instead of jumping to the button's
 speed. A diagonal stays straight, and a change of direction passes through a stop.
 
@@ -220,8 +220,8 @@ speed. A diagonal stays straight, and a change of direction passes through a sto
   button is held, the camera stops at most 0.3 s plus the ramp after the last repeat (0.82 s at 10).
 - Zoom is not ramped. Moves made in vMix, BirdUI or with a hardware joystick go straight to the
   camera; TrackXen doesn't ramp them.
-- **Never ramped:** STOP ALL, switching Auto Tracking off, "No video", closing a camera (Apply), and
-  going to a preset, the initial position or a clicked point. These stop the camera, or take over, at
+- **Never ramped:** STOP ALL, switching Auto tracking off, "No video", closing a camera (Apply), and
+  going to a preset, the home position or a clicked point. These stop the camera, or take over, at
   once.
 
 **Camera tips for smooth moves**
@@ -251,11 +251,11 @@ log say what was changed. Other values that are not valid are refused, and nothi
 FreeD), no two cameras with the same id or FreeD port. **Add camera** picks a free number and FreeD
 port. If another device applied settings since this page loaded them, Apply says "The settings were
 changed on another device. Reload them and try again." and loads the current settings: make your
-changes again. The Audio follow and On Air switches stay as they were over an Apply.
+changes again. The Audio follow and On air switches stay as they were over an Apply.
 
 ## 5. Registering a face
 
-Setting Wizard → **Registered Face Tracking** → **Register**. Then choose whose face:
+Guided setup → **Known faces** → **Register**. Then choose whose face:
 
 - **In the centre frame:** ask the person to face the camera and zoom in so the face fills the frame in
   the middle of the picture.
@@ -271,22 +271,22 @@ higher in the list wins when two registered people appear.
 ## 6. vMix and microphones
 
 - **Settings → vMix & mixer:** the vMix PC's address (127.0.0.1 if vMix runs on this PC), then pick
-  which vMix input shows each camera (TrackXen suggests the match). While a camera is live it moves
-  more slowly and calmly; set how calm on the wizard's Composition page (On-Air Motion). The **On Air** switch (Auto / On / Off) on the
+  which vMix input shows each camera (TrackXen suggests the match). While a camera is on air it moves
+  more slowly and calmly; set how calm on the setup's Framing page (On air). The **On air** switch (Auto / On / Off) on the
   tracking panel does the same by hand.
 - **Mixer:** the MR18 / X Air address (or Find mixers).
 - **Settings → Audio follow:** switch on the microphones to follow. For each: who uses it (a
   registered face) and, per camera, the preset that shows their place. When that microphone starts
-  speaking, a camera that is not live goes there and frames the person. A camera you just moved by
+  speaking, a camera that is not on air goes there and frames the person. A camera you just moved by
   hand (here, with a preset, in vMix or with a joystick) is left alone for a while.
 - A microphone cue still waiting for its person is dropped when you click a person, move the camera
-  with the PTZ tab, recall a preset, switch Auto Tracking off, or switch Audio follow off for that
+  with the PTZ tab, recall a preset, switch Auto tracking off, or switch Audio follow off for that
   camera (or in Settings → Audio follow). A camera still on its way to the mic's preset then doesn't
-  start Auto Tracking there. Moving it in vMix or with a joystick on the way isn't noticed: it still
-  starts Auto Tracking where it stops (switch Audio follow off for that camera to prevent that). STOP
+  start Auto tracking there. Moving it in vMix or with a joystick on the way isn't noticed: it still
+  starts Auto tracking where it stops (switch Audio follow off for that camera to prevent that). STOP
   ALL switches Audio follow off on every camera.
 - **If vMix is not connected,** each camera keeps its last on-air state until vMix reports again,
-  and a problem light says so. Use the **On Air** switch if needed.
+  and a problem light says so. Use the **On air** switch if needed.
 
 ## 7. Buttons on a Stream Deck (Bitfocus Companion)
 
@@ -305,13 +305,13 @@ firmware too (it needs no BirdDog REST API).
      camera without TrackXen.
    - **TrackXen's PIN**: only if the PIN is on (section 9).
 4. Drag ready-made buttons from the connection's **Presets**: arrows, zoom, focus, camera presets 1-12
-   (and saving them), power, and the TrackXen buttons (Auto Tracking, status, App Settings 1-5, the
-   target, the initial position, On Air, STOP ALL).
+   (and saving them), power, and the TrackXen buttons (Auto tracking, status, Profiles 1-5, the
+   target, the home position, On air, STOP ALL).
 
 Without TrackXen the camera buttons work and the TrackXen buttons are greyed out. Open TrackXen and,
 within a second, they come alive and show the tracking status. While TrackXen runs, moves and preset
-recalls go through it: they are smoothed with the App Settings' Pan/Tilt Smoothness, tracking pauses or
-stops as set there, and a preset follows its Camera Preset Link. Close TrackXen and the camera goes on
+recalls go through it: they are smoothed with the profile's Smoothness, tracking pauses or
+stops as set there, and a preset follows its Preset actions. Close TrackXen and the camera goes on
 working from Companion; a move under way goes on directly. **STOP ALL** also stops the camera directly.
 
 The module finds the camera in TrackXen by its IP address. If TrackXen has it under another address
@@ -326,9 +326,9 @@ If the PIN is on (section 9), also add the header `X-TrackXen-PIN` with the PIN 
 | Button | Body |
 |---|---|
 | STOP ALL | `{"type": "stop_all"}` |
-| Auto Tracking on / off | `{"type": "tracking", "camera": "cam1", "on": true}` (or `false`) |
-| App Settings 2 | `{"type": "slot", "camera": "cam1", "index": 1}` (index 0-4 = slots 1-5) |
-| Camera preset 3 | `{"type": "preset", "camera": "cam2", "number": 3}` (follows the Camera Preset Link) |
+| Auto tracking on / off | `{"type": "tracking", "camera": "cam1", "on": true}` (or `false`) |
+| Profile 2 | `{"type": "slot", "camera": "cam1", "index": 1}` (index 0-4 = slots 1-5) |
+| Camera preset 3 | `{"type": "preset", "camera": "cam2", "number": 3}` (follows the Preset actions) |
 | Let go of the target | `{"type": "clear_target", "camera": "cam1"}` |
 | On air: on / off / follow vMix | `{"type": "on_air", "camera": "cam1", "on": true}` (`false`, or `null`) |
 | Audio follow on / off | `{"type": "audio_follow", "camera": "cam1", "on": true}` |
@@ -372,7 +372,7 @@ PIN it stays signed in. The TrackXen PC itself never asks, unless you tick **Ask
 | "NVIDIA libraries missing: no internet connection" | Connect the PC to the internet once; it tries again every minute (or **Download again**) |
 | A number pad asks for a PIN | Settings → System on the TrackXen PC: the PIN, or switch it off |
 | "No video" on a camera | NDI on in the camera? Same network? Settings → Cameras → Find devices |
-| The camera doesn't move | Is the camera's address right? Statistics → VISCA errors. Is Auto Tracking on? |
+| The camera doesn't move | Is the camera's address right? Statistics → VISCA errors. Is Auto tracking on? |
 | Problem light "camera not answering VISCA" | Is the camera on and on the network, and its address and VISCA port right? TrackXen keeps trying; the light goes off once it answers |
 | Problem light "FreeD position data not arriving" | As for "Position shows VISCA" below; tracking still works on VISCA positions |
 | Problem light "vMix ... not connected" or "mixer ... not connected" | Is vMix running, or the mixer on? Settings → vMix & mixer: the address |
@@ -380,12 +380,12 @@ PIN it stays signed in. The TrackXen PC itself never asks, unless you tick **Ask
 | "No video", and the log says "NDI name ... matches several sources" | Settings → Cameras: choose the camera's full NDI name from the list |
 | "No video", and the log says "NDI source not found" while the camera is on | Part of an NDI name is taken only as whole words: "BIRDDOG-12345" finds "BIRDDOG-12345 (CAM)", "BIRDDOG-123" doesn't, and "CAM1" never takes "PC (CAM10)". Choose the camera's full NDI name from the list |
 | A "settings" warning in the log after a start | settings.json was damaged or held a value no longer accepted, and TrackXen repaired it (a damaged file is kept as `settings.json.broken-<time>`; the last good copy `settings.json.bak` or the defaults are used). Check the settings |
-| It follows the wrong person | Click the right one; add exclusion or halting areas; lower the sensitivity |
-| Too jumpy | Raise Pan/Tilt Smoothness, lower the sensitivity, widen the Pan/Tilt Halting Area (or switch it on), use a fixed area at the podium |
-| Too slow to follow | Raise the sensitivity, make the Pan/Tilt Halting Area smaller, lower Pan/Tilt Smoothness |
-| The camera moves on briefly after letting go of an arrow button | The soft stop of Pan/Tilt Smoothness: at most 0.52 s at 10. Lower it; at 1 it stops at once. STOP ALL always stops at once |
-| A tight shot on a G2 moves in small stop-and-go steps | The G2's slowest speed (section 4, camera tips): zoom out a little, or raise Pan/Tilt Smoothness |
-| Tracking stops after someone used the joystick | Wizard page 4: "Restart Tracking After Manual Operation" |
+| It follows the wrong person | Click the right one; add ignore or no-tracking areas; lower the sensitivity |
+| Too jumpy | Raise Smoothness, lower the sensitivity, widen the Still zone (or switch it on), use a fixed area at the podium |
+| Too slow to follow | Raise the sensitivity, make the Still zone smaller, lower Smoothness |
+| The camera moves on briefly after letting go of an arrow button | The soft stop of Smoothness: at most 0.52 s at 10. Lower it; at 1 it stops at once. STOP ALL always stops at once |
+| A tight shot on a G2 moves in small stop-and-go steps | The G2's slowest speed (section 4, camera tips): zoom out a little, or raise Smoothness |
+| Tracking stops after someone used the joystick | Guided setup page 3, Picking the target: "Resume after a manual move" |
 | Everything slow | Settings → Performance → Light, or run the hardware test |
 | Tablets can't open the page | Windows Firewall: allow TrackXen on private networks (or install for all users) |
 | Statistics → Position shows "VISCA" for a P400 (no FreeD arrives) | The camera's FreeD output must go to this PC's address and the port in Settings → Cameras; Windows Firewall: allow TrackXen on private networks (or install for all users) |

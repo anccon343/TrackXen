@@ -20,7 +20,7 @@
     <button class="small" disabled={!area.enabled || disabled} title="Use the camera's current view as this area's shot"
             onclick={() => slots.command({ type: "capture", what: kind, index })}>Capture</button>
   {/if}
-  <button class="small" disabled={!area.enabled} onclick={() => slots.command({ type: "view", what: kind, index }, false)}>View</button>
+  <button class="small" disabled={!area.enabled} onclick={() => slots.command({ type: "view", what: kind, index }, false)}>Go to</button>
 </div>
 
 <style>

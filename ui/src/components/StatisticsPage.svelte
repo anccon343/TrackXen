@@ -1,5 +1,6 @@
 <script lang="ts">
   import { fmt, live, postJSON, stat, type Sample } from "../lib/live.svelte";
+  import { STATE_TEXT } from "../lib/ui.svelte";
   import Sparkline from "../ui/Sparkline.svelte";
   import LogViewer from "./LogViewer.svelte";
 
@@ -57,7 +58,7 @@
           {@const k = (n: string) => stat(sample, c.id, n)}
           <tr>
             <td>{c.name}</td>
-            <td><span class="badge state-{c.state}">{c.state.replace("_", " ")}</span></td>
+            <td><span class="badge state-{c.state}">{STATE_TEXT[c.state] ?? c.state.replace("_", " ")}</span></td>
             <td>{fmt(k("source_fps"))} fps{k("stream_decode_ms") !== undefined ? `, decode ${fmt(k("stream_decode_ms"))} ms` : ""}</td>
             <td>{(c.source?.gaps_ms ?? []).join(" ") || "–"}</td>
             <td>{c.ndi_dropped} / {c.ndi_total}</td>

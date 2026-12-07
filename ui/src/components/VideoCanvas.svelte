@@ -165,7 +165,7 @@
         ctx.setLineDash([2 * dpr, 3 * dpr]);
         ctx.strokeRect(bx, by, bw, bh);
         ctx.setLineDash([]);
-        label(ctx, zone === "halting" ? "halting area" : "excluded", bx, by, "rgba(0,0,0,0.55)", dpr);
+        label(ctx, zone === "halting" ? "no tracking" : "ignored", bx, by, "rgba(0,0,0,0.55)", dpr);
         continue;
       }
       const inGroup = camera.group?.includes(t.id);
@@ -177,7 +177,7 @@
       const extra = isTarget ? [camera.facing && camera.facing !== "forward" ? `facing ${camera.facing}` : "", camera.posture].filter(Boolean) : [];
       const who = t.face ? faces.name(t.face.id) || "registered" : "";
       const text = `${isTarget ? "TARGET " : inGroup ? "GROUP " : ""}${who || t.id}${extra.length ? ` · ${extra.join(" · ")}` : ""}`
-        + `${wait !== undefined && !isTarget ? ` · auto select in ${wait.toFixed(1)} s` : ""}`;
+        + `${wait !== undefined && !isTarget ? ` · picked in ${wait.toFixed(1)} s` : ""}`;
       label(ctx, text, bx, by, isTarget ? "#d9730d" : inGroup ? "rgba(217,115,13,0.6)" : "rgba(0,0,0,0.65)", dpr);
     }
 
@@ -221,8 +221,8 @@
     }
 
     // What the tracker is doing right now
-    const banner = camera.paused ? ["Manual operation: tracking paused", "#d4ac0d"]
-      : camera.state === "angle_fixed" ? [`Angle fixed (fixed viewing angle ${(camera.fixed ?? 0) + 1})`, "#0a8a2e"]
+    const banner = camera.paused ? ["Moved by hand: tracking paused", "#d4ac0d"]
+      : camera.state === "angle_fixed" ? [`Fixed shot (area ${(camera.fixed ?? 0) + 1})`, "#0a8a2e"]
       : camera.moving ? [`Moving: ${camera.moving}`, "rgba(0,0,0,0.6)"] : null;
     if (banner) {
       ctx.font = `${12 * dpr}px system-ui`;

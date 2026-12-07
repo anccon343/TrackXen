@@ -124,7 +124,7 @@ def test_lost_target_returns_to_the_initial_position_after_the_set_time():
     s.tick(now)
     assert s.state == LOST and not s.link.gotos
     s.tick(now + 0.6)
-    assert s.link.gotos == [(10.0, 2.0, 1000.0)] and log.said("moving to initial position")
+    assert s.link.gotos == [(10.0, 2.0, 1000.0)] and log.said("moving to home position")
 
 
 def test_tracking_starts_from_the_initial_position():
@@ -205,12 +205,12 @@ def test_auto_select_ignores_exclusion_areas_and_people_outside_its_area():
 def test_tracking_halting_area_releases_the_target_and_blocks_clicks():
     s, log = new_session(halting_areas={"0": {"enabled": True, "left": 8, "right": 20, "top": 10, "bottom": -10}})
     s.on_tracks(message([track(1, 960), track(2, 1500)]))
-    assert s.select_at(1500 / W, 540 / H) == (None, "that person is inside a tracking halting area")
+    assert s.select_at(1500 / W, 540 / H) == (None, "that person is inside a no-tracking area")
     s.select_id(1)
     s.set_tracking(True)
     s.on_tracks(message([track(1, 1500)]))  # the target walks into the halting area
     assert s.target_id is None and s.lost_since is not None
-    assert log.said("entered tracking halting area 1")
+    assert log.said("entered no-tracking area 1")
 
 
 def test_fixed_viewing_angle_area_holds_the_shot_while_the_target_is_inside():
@@ -226,7 +226,7 @@ def test_fixed_viewing_angle_area_holds_the_shot_while_the_target_is_inside():
     s.on_tracks(message([track(1, 1000)]))  # still inside: stays fixed
     assert s.state == ANGLE_FIXED
     s.on_tracks(message([track(1, 1700)]))  # walks out (pan ~15.7)
-    assert s.state == TRACKING and log.said("left fixed viewing angle area 1")
+    assert s.state == TRACKING and log.said("left fixed shot area 1")
 
 
 def test_priority_display_area_disables_fixed_areas():
@@ -268,7 +268,7 @@ def test_joystick_turns_tracking_off_unless_restart_is_on():
     s, log = new_session()
     s.set_tracking(True)
     s.manual(5, 0, 0)
-    assert not s.tracking and log.said("Restart Tracking After Manual Operation is off")
+    assert not s.tracking and log.said("Resume after a manual move is off")
     s2, _ = new_session(restart_after_manual=True)
     s2.set_tracking(True)
     s2.manual(5, 0, 0)
@@ -283,7 +283,7 @@ def test_preset_link_on_starts_tracking_with_its_app_settings_after_the_move():
     assert s.link.presets == [2] and not s.tracking and s.cfg.active_slot == 2  # VISCA counts from 0
     s.move.started -= 1.0  # the camera has been still for a while: it is there
     s.tick(time.monotonic())
-    assert s.tracking and s.move is None and log.said("Camera Preset Link: On")
+    assert s.tracking and s.move is None and log.said("preset action: start tracking")
 
 
 def test_preset_link_off_stops_tracking():

@@ -80,7 +80,7 @@
   <span class="label">Leave cameras alone after the operator used them (s)</span>
   <NumberSlider value={audio.manual_grace} min={0} max={120} step={5} onchange={(v) => save({ manual_grace: v })} />
   <span class="label">When only the live camera could answer</span>
-  <label class="radio"><input type="radio" checked={audio.live_camera === "wait"} onchange={() => save({ live_camera: "wait" })} /> Wait until it is off Program</label>
+  <label class="radio"><input type="radio" checked={audio.live_camera === "wait"} onchange={() => save({ live_camera: "wait" })} /> Wait until it is off air</label>
   <label class="radio"><input type="radio" checked={audio.live_camera === "slow"} onchange={() => save({ live_camera: "slow" })} /> Take the person over slowly (no preset jump)</label>
 
   <h2 class="section">Microphones</h2>

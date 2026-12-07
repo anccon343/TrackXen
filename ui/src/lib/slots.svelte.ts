@@ -21,7 +21,7 @@ export interface AppSettings {
   composition: Framing;
   halting_area: boolean;
   sensitivity: number;
-  smoothness: number; // Pan/Tilt Smoothness 1..10: higher is softer
+  smoothness: number; // Smoothness 1..10: higher is softer
   exclusion_areas: Area[];
   halting_areas: Area[];
   auto_framing: {
@@ -97,7 +97,7 @@ class Slots {
     }
   }
 
-  /** Change values of the selected App Settings: shown at once, then confirmed by the engine. */
+  /** Change values of the selected profile: shown at once, then confirmed by the engine. */
   async patch(settings: Patch, camera = this.selected): Promise<Reply> {
     const slot = this.camera === camera ? this.slot : undefined;
     if (slot) mergeInto(slot as unknown as Patch, settings);

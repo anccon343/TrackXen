@@ -13,15 +13,15 @@ const HALTING = ["#e040fb", "#ff4fd8", "#d81b60", "#f48fb1"];
 
 export function areaStyle(kind: AreaKind, index = 0): AreaStyle {
   switch (kind) {
-    case "range": return { colour: "#9e9e9e", dash: [], label: "Shooting range" };
-    case "initial": return { colour: "#d9730d", dash: [], label: "Initial position" };
-    case "priority": return { colour: "#3a8ee6", dash: [8, 5], label: "Priority display area" };
-    case "fixed": return { colour: FIXED[index % 4], dash: [8, 5], label: `Fixed viewing angle ${index + 1}` };
-    case "auto_select": return { colour: "#e74c3c", dash: [2, 4], label: "Auto select area" };
-    case "exclusion": return { colour: EXCLUSION[index % 4], dash: [2, 4], label: `Exclusion ${index + 1}` };
-    case "halting": return { colour: HALTING[index % 4], dash: [2, 4], label: `Tracking halting ${index + 1}` };
+    case "range": return { colour: "#9e9e9e", dash: [], label: "Pan/tilt limits" };
+    case "initial": return { colour: "#d9730d", dash: [], label: "Home position" };
+    case "priority": return { colour: "#3a8ee6", dash: [8, 5], label: "Keep-in-shot area" };
+    case "fixed": return { colour: FIXED[index % 4], dash: [8, 5], label: `Fixed shot ${index + 1}` };
+    case "auto_select": return { colour: "#e74c3c", dash: [2, 4], label: "Pick area" };
+    case "exclusion": return { colour: EXCLUSION[index % 4], dash: [2, 4], label: `Ignore ${index + 1}` };
+    case "halting": return { colour: HALTING[index % 4], dash: [2, 4], label: `No tracking ${index + 1}` };
   }
 }
 
-/** Areas that can be dragged on the picture (the shooting range and initial position are captured instead). */
+/** Areas that can be dragged on the picture (the pan/tilt limits and home position are captured instead). */
 export const EDITABLE: AreaKind[] = ["priority", "fixed", "auto_select", "exclusion", "halting"];

@@ -101,7 +101,7 @@ class Motion:
     settle_ratio: float = 0.3  # keep moving until the error is below dead zone x this
     lookahead: float = 0.12  # seconds to predict ahead
     max_zoom_step: int = 3  # 1..8 (VISCA zoom speeds 0..7)
-    # Smoothness (each App Settings slot's Pan/Tilt Smoothness scales these: tracking_settings.smoothness_motion).
+    # Smoothness (each profile's Smoothness scales these: tracking_settings.smoothness_motion).
     # The ranges are checked where a profile is read from the settings (CameraConfig.motion).
     # s: low-pass on the person's speed used for feed-forward (0 = the raw Kalman speed)
     ff_tau: Annotated[float, Interval(ge=0.0, le=2.0)] = 0.15
