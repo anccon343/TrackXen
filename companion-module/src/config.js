@@ -76,6 +76,14 @@ function configFields(base) {
 			default: true,
 		},
 		{
+			type: 'checkbox',
+			id: 'read_settings',
+			label:
+				"Read the camera's settings back (white balance, exposure, colour...) so the keys show what the camera has",
+			width: 12,
+			default: true,
+		},
+		{
 			type: 'number',
 			id: 'pt_speed',
 			label: `Pan/tilt speed at start (1-${PAN_MAX})`,
@@ -113,6 +121,7 @@ function normalize(config = {}) {
 		trackxenCamera: camera,
 		pin: String(config.pin || '').trim(),
 		route: config.route !== false,
+		readSettings: config.read_settings !== false,
 		ptSpeed: int(config.pt_speed, 1, PAN_MAX, DEFAULTS.ptSpeed),
 		zoomSpeed: int(config.zoom_speed, 1, 8, DEFAULTS.zoomSpeed),
 	}

@@ -140,6 +140,52 @@ const messages = {
 	inquiryPower: () => Buffer.from([0x81, 0x09, 0x04, 0x00, 0xff]),
 }
 
+/**
+ * The settings the module reads back from the camera (VISCA inquiries, 81 09 04 xx FF), for the buttons'
+ * feedback. `size`: the reply's data bytes (1: a mode byte; 4: nibbles 0p 0q 0r 0s). A camera that doesn't
+ * know one answers "syntax error"; it is then left out.
+ */
+const INQUIRIES = {
+	power: { code: 0x00, size: 1, label: 'Power' }, // 02 on, 03 standby
+	focus_mode: { code: 0x38, size: 1, label: 'Focus mode' }, // 02 auto, 03 manual
+	wb: { code: 0x35, size: 1, label: 'White balance mode' },
+	ae: { code: 0x39, size: 1, label: 'Exposure mode' },
+	exposure_compensation_on: { code: 0x3e, size: 1, label: 'Exposure compensation on' },
+	backlight: { code: 0x33, size: 1, label: 'Backlight' },
+	sharpness_auto: { code: 0x05, size: 1, label: 'Auto sharpness' },
+	black_and_white: { code: 0x63, size: 1, label: 'Picture effect' }, // 04 black and white
+	mirror: { code: 0x61, size: 1, label: 'Mirror' },
+	flip: { code: 0x66, size: 1, label: 'Flip' },
+	noise2d: { code: 0x53, size: 1, label: '2D noise reduction' },
+	noise3d: { code: 0x54, size: 1, label: '3D noise reduction' },
+	flicker: { code: 0x55, size: 1, label: 'Anti-flicker' },
+	colour_temperature: { code: 0x20, size: [1, 2, 4], label: 'Colour temperature' },
+	red_gain: { code: 0x43, size: 4, label: 'Red gain' },
+	blue_gain: { code: 0x44, size: 4, label: 'Blue gain' },
+	iris: { code: 0x4b, size: 4, label: 'Iris' },
+	shutter: { code: 0x4a, size: 4, label: 'Shutter' },
+	gain: { code: 0x4c, size: 4, label: 'Gain' },
+	brightness: { code: 0x4d, size: 4, label: 'Brightness' },
+	exposure_compensation: { code: 0x4e, size: 4, label: 'Exposure compensation' },
+	sharpness: { code: 0x42, size: 4, label: 'Sharpness' },
+	wdr: { code: 0x51, size: 4, label: 'WDR strength' },
+	saturation: { code: 0x49, size: 4, label: 'Saturation' },
+	hue: { code: 0x4f, size: 4, label: 'Hue' },
+	picture_brightness: { code: 0xa1, size: 4, label: 'Picture brightness' },
+	contrast: { code: 0xa2, size: 4, label: 'Contrast' },
+	zoom_position: { code: 0x47, size: 4, label: 'Zoom position' },
+}
+
+/** An inquiry reply's value: a mode byte as it is, else the low nibbles joined (00 00 0p 0q -> pq). */
+function inquiryValue(data, size) {
+	const sizes = Array.isArray(size) ? size : [size]
+	if (!sizes.includes(data.length)) return null
+	if (data.length === 1) return data[0]
+	let value = 0
+	for (const b of data) value = (value << 4) | (b & 0x0f)
+	return value
+}
+
 // --- framing and replies ------------------------------------------------------------------------------------
 
 function frame(payloadType, payload, seq) {
@@ -185,14 +231,26 @@ const RETRY = {
 	step: { tries: 1, after: 300 },
 }
 const KEEPALIVE_MS = 2000
+const POLL_MS = 4000 // one round of reading the camera's settings
+const ASK_TIMEOUT_MS = 400 // an inquiry not answered by then is given up (the next one goes)
+const REFRESH_AFTER_MS = 250 // a setting changed from here is read back this much later
 const SILENT_AFTER_MS = 4500 // no reply for this long: the camera isn't answering
 
 class ViscaCamera extends EventEmitter {
 	/**
 	 * @param {{host: string, port?: number, protocol?: 'sony'|'udp', log?: (level: string, text: string) => void,
-	 *          keepaliveMs?: number, silentAfterMs?: number}} options
+	 *          keepaliveMs?: number, silentAfterMs?: number, readSettings?: boolean, pollMs?: number}} options
 	 */
-	constructor({ host, port, protocol = 'sony', log, keepaliveMs = KEEPALIVE_MS, silentAfterMs = SILENT_AFTER_MS }) {
+	constructor({
+		host,
+		port,
+		protocol = 'sony',
+		log,
+		keepaliveMs = KEEPALIVE_MS,
+		silentAfterMs = SILENT_AFTER_MS,
+		readSettings = true,
+		pollMs = POLL_MS,
+	}) {
 		super()
 		this.host = host
 		this.protocol = protocol === 'udp' ? 'udp' : 'sony'
@@ -201,6 +259,7 @@ class ViscaCamera extends EventEmitter {
 		this.log = log || (() => {})
 		this.keepaliveMs = keepaliveMs
 		this.silentAfterMs = silentAfterMs
+		this.pollMs = pollMs
 		this.seq = 0
 		this.pending = new Map() // seq -> {buffer, channel, retry, tries, timer}
 		this.channels = new Map() // 'pantilt' | 'zoom' | 'focus' | ... -> seq of the newest command
@@ -211,6 +270,15 @@ class ViscaCamera extends EventEmitter {
 		this.socket = null
 		this.timers = new Set()
 		this.loggedErrors = new Set()
+		// reading the camera's settings back (inquiries, one at a time)
+		this.readSettings = readSettings
+		this.values = {} // INQUIRIES id -> the camera's value
+		this.unsupported = new Set() // inquiries the camera doesn't know
+		this.syntaxErrors = new Map() // id -> syntax errors so far
+		this.asking = null // {id, seq, timer} of the inquiry waiting for its reply
+		this.askQueue = [] // ids to ask first (after a command, or the keepalive)
+		this.cycle = [] // the rest of the round of inquiries
+		this.lastSentInquiry = false // (plain VISCA: an error answers the last packet sent)
 	}
 
 	start() {
@@ -232,6 +300,8 @@ class ViscaCamera extends EventEmitter {
 
 	close() {
 		clearInterval(this.keepaliveTimer)
+		if (this.asking) clearTimeout(this.asking.timer)
+		this.asking = null
 		for (const t of this.timers) clearTimeout(t)
 		this.timers.clear()
 		for (const p of this.pending.values()) clearTimeout(p.timer)
@@ -261,6 +331,7 @@ class ViscaCamera extends EventEmitter {
 		this.state = state
 		this.ok = state === 'ok'
 		this.emit('status', this.status())
+		if (this.ok) this._askNext() // (start reading the settings)
 	}
 
 	// --- what the buttons do ---
@@ -316,6 +387,7 @@ class ViscaCamera extends EventEmitter {
 		this.pending.set(seq, entry)
 		if (entry.channel) this.channels.set(entry.channel, seq)
 		this._write(this.protocol === 'sony' ? frame(PT.COMMAND, entry.buffer, seq) : entry.buffer)
+		this.lastSentInquiry = false
 		entry.timer = setTimeout(() => {
 			if (this.pending.get(seq) !== entry) return
 			this.pending.delete(seq)
@@ -355,11 +427,100 @@ class ViscaCamera extends EventEmitter {
 
 	_keepalive() {
 		if (!this.socket) return
-		this.seq = (this.seq + 1) >>> 0
-		const packet = messages.inquiryPower()
-		this._write(this.protocol === 'sony' ? frame(PT.INQUIRY, packet, this.seq) : packet)
+		this.ask(['power'])
 		const since = this.lastReply || this.startedAt
 		if (Date.now() - since > this.silentAfterMs) this._setState('silent')
+	}
+
+	// --- reading the camera's settings ---
+
+	/** Read these settings next (soon after a command changed them: `delay` ms). */
+	ask(ids, delay = 0) {
+		const go = () => {
+			for (const id of ids) {
+				if (INQUIRIES[id] && !this.unsupported.has(id) && !this.askQueue.includes(id)) this.askQueue.push(id)
+			}
+			this._askNext()
+		}
+		if (!delay) return go()
+		const t = setTimeout(() => {
+			this.timers.delete(t)
+			go()
+		}, delay)
+		this.timers.add(t)
+	}
+
+	/** Read these settings back a moment after a command changed them. */
+	refresh(ids) {
+		if (this.readSettings) this.ask(ids, REFRESH_AFTER_MS)
+	}
+
+	_askNext() {
+		if (!this.socket || this.asking) return
+		let id = this.askQueue.shift()
+		if (!id && this.readSettings && this.state === 'ok') {
+			if (!this.cycle.length) {
+				const now = Date.now()
+				if (now - (this.cycleStarted || 0) < this.pollMs) return this._askLater(this.pollMs - (now - this.cycleStarted))
+				this.cycleStarted = now
+				this.cycle = Object.keys(INQUIRIES).filter((k) => k !== 'power' && !this.unsupported.has(k))
+			}
+			id = this.cycle.shift()
+		}
+		if (!id) return
+		const inquiry = INQUIRIES[id]
+		const packet = Buffer.from([0x81, 0x09, 0x04, inquiry.code, 0xff])
+		this.seq = (this.seq + 1) >>> 0
+		const seq = this.seq
+		const asking = { id, seq, timer: null }
+		asking.timer = setTimeout(() => {
+			if (this.asking !== asking) return
+			this.asking = null
+			this._askNext()
+		}, ASK_TIMEOUT_MS)
+		this.asking = asking
+		this._write(this.protocol === 'sony' ? frame(PT.INQUIRY, packet, seq) : packet)
+		this.lastSentInquiry = true
+	}
+
+	_askLater(ms) {
+		if (this.askTimer) return
+		this.askTimer = setTimeout(
+			() => {
+				this.timers.delete(this.askTimer)
+				this.askTimer = null
+				this._askNext()
+			},
+			Math.max(20, ms),
+		)
+		this.timers.add(this.askTimer)
+	}
+
+	/** The inquiry waiting got its answer (data) or an error. */
+	_answered(reply) {
+		const asking = this.asking
+		clearTimeout(asking.timer)
+		this.asking = null
+		if (reply.kind === 'error') {
+			if (reply.error === 0x02) {
+				const n = (this.syntaxErrors.get(asking.id) || 0) + 1
+				this.syntaxErrors.set(asking.id, n)
+				if (n >= 2) {
+					this.unsupported.add(asking.id)
+					this.log('debug', `camera ${this.host} doesn't answer "${INQUIRIES[asking.id].label}": left out`)
+				}
+			}
+		} else {
+			const value = inquiryValue(reply.data, INQUIRIES[asking.id].size)
+			if (value !== null && this.values[asking.id] !== value) {
+				this.values[asking.id] = value
+				this.emit('values', { [asking.id]: value })
+			}
+		}
+		// a little gap between inquiries spreads a round over the poll time
+		const gap = this.askQueue.length ? 0 : Math.min(150, this.pollMs / (Object.keys(INQUIRIES).length * 2))
+		if (gap) this._askLater(gap)
+		else this._askNext()
 	}
 
 	// --- replies ---
@@ -383,7 +544,16 @@ class ViscaCamera extends EventEmitter {
 	}
 
 	_onReply(reply, seq) {
-		if (reply.kind === 'done' && reply.socket === 0) return // the power inquiry's answer
+		// an inquiry's answer: by its sequence number (Sony header), else the one waiting (plain VISCA)
+		const asking = this.asking
+		if (asking && seq !== null && seq === asking.seq && reply.kind !== 'ack') return this._answered(reply)
+		if (reply.kind === 'done' && reply.socket === 0) {
+			if (asking && seq === null) this._answered(reply)
+			return // (an answer that came too late: dropped)
+		}
+		if (asking && seq === null && reply.kind === 'error' && reply.socket === 0 && this.lastSentInquiry) {
+			return this._answered(reply)
+		}
 		// which command is answered: by its sequence number (Sony header), else the oldest one waiting
 		if (seq === null || !this.pending.has(seq)) {
 			if (reply.kind === 'done') return // a completion: the ACK already settled it
@@ -427,6 +597,8 @@ module.exports = {
 	messages,
 	ADJUST,
 	LEVELS,
+	INQUIRIES,
+	inquiryValue,
 	frame,
 	unframe,
 	parseReplies,

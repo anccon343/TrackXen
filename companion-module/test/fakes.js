@@ -13,6 +13,13 @@ class FakeCamera {
 		this.answer = true // ACK and complete commands
 		this.dropNext = 0 // ignore this many of the next commands entirely
 		this.errorNext = null // answer the next command with this VISCA error code
+		// inquiry code -> the reply's data bytes; an inquiry not listed gets "syntax error"
+		this.settings = { 0x00: [0x02] }
+	}
+
+	/** The inquiries received (hex). */
+	inquiries() {
+		return this.received.filter((r) => r.type === PT.INQUIRY).map((r) => r.payload)
 	}
 
 	start() {
@@ -53,7 +60,10 @@ class FakeCamera {
 		}
 		if (type === PT.INQUIRY) {
 			this.received.push({ type, seq, payload: hex })
-			if (this.answer) this._send(PT.REPLY, Buffer.from([0x90, 0x50, 0x02, 0xff]), seq, rinfo)
+			if (!this.answer) return
+			const data = this.settings[payload[3]]
+			const reply = data ? [0x90, 0x50, ...data, 0xff] : [0x90, 0x60, 0x02, 0xff]
+			this._send(PT.REPLY, Buffer.from(reply), seq, rinfo)
 			return
 		}
 		this.received.push({ type: this.protocol === 'sony' ? type : null, seq, payload: hex })

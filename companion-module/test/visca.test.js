@@ -1,7 +1,7 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { ViscaCamera, messages, PT } = require('../src/visca')
+const { ViscaCamera, messages, PT, INQUIRIES, inquiryValue } = require('../src/visca')
 const { FakeCamera, sleep, until } = require('./fakes')
 
 const hex = (buffer) => Buffer.from(buffer).toString('hex')
@@ -167,6 +167,67 @@ test('plain VISCA over UDP (PTZOptics): no header, replies matched to the oldest
 		camera.panTilt(0, 25)
 		await sleep(400)
 		assert.deepEqual(fake.commands(), ['8101040721ff', '8101060101140301ff'])
+	} finally {
+		camera.close()
+		fake.close()
+	}
+})
+
+test('inquiry replies: a mode byte as it is, numbers from their nibbles', () => {
+	assert.equal(inquiryValue(Buffer.from([0x20]), 1), 0x20)
+	assert.equal(inquiryValue(Buffer.from([0x00, 0x00, 0x0a, 0x05]), 4), 0xa5)
+	assert.equal(inquiryValue(Buffer.from([0x01, 0x02, 0x03, 0x04]), 4), 0x1234) // zoom position
+	assert.equal(inquiryValue(Buffer.from([0x01, 0x0f]), INQUIRIES.colour_temperature.size), 0x1f)
+	assert.equal(inquiryValue(Buffer.from([0x02]), 4), null) // not what this inquiry answers: ignored
+})
+
+for (const protocol of ['sony', 'udp']) {
+	test(`${protocol}: the camera's settings are read back; ones it doesn't know are left out`, async () => {
+		const fake = await new FakeCamera(protocol).start()
+		fake.settings = {
+			0x00: [0x02], // power on
+			0x35: [0x05], // white balance Manual
+			0x43: [0x00, 0x00, 0x08, 0x00], // red gain 128
+			0x38: [0x03], // manual focus
+		}
+		const camera = new ViscaCamera({ host: '127.0.0.1', port: fake.port, protocol, pollMs: 300 })
+		const seen = []
+		camera.on('values', (v) => seen.push(v))
+		camera.start()
+		try {
+			assert.ok(await until(() => camera.values.red_gain === 128 && camera.values.wb === 5), 'values read')
+			assert.equal(camera.values.focus_mode, 3)
+			assert.equal(camera.values.power, 2)
+			assert.ok(seen.some((v) => v.wb === 5))
+			// no answer but "syntax error": asked twice, then no more
+			assert.ok(await until(() => camera.unsupported.has('hue'), 4000), 'hue left out')
+			const asked = fake.inquiries().filter((q) => q === '8109044fff').length
+			assert.equal(asked, 2)
+			// a setting changed: read again soon
+			fake.settings[0x35] = [0x00]
+			camera.command(messages.whiteBalance(0x00))
+			camera.refresh(['wb'])
+			assert.ok(await until(() => camera.values.wb === 0, 1000))
+			// commands still matched to their own replies while asking (nothing waits, nothing sent twice)
+			const before = fake.commands().length
+			camera.panTilt(3, 0)
+			await sleep(400)
+			assert.equal(fake.commands().length - before, 1)
+		} finally {
+			camera.close()
+			fake.close()
+		}
+	})
+}
+
+test('reading the settings can be switched off: only the power keepalive is asked', async () => {
+	const fake = await new FakeCamera().start()
+	const camera = new ViscaCamera({ host: '127.0.0.1', port: fake.port, readSettings: false, keepaliveMs: 100 })
+	camera.start()
+	try {
+		await sleep(500)
+		assert.ok(fake.inquiries().length >= 2)
+		assert.ok(fake.inquiries().every((q) => q === '81090400ff'))
 	} finally {
 		camera.close()
 		fake.close()

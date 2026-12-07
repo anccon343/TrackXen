@@ -41,7 +41,14 @@ function createInstanceClass(base) {
 			this.zoomSpeed = c.zoomSpeed
 			this.picture = {} // picture settings last sent from here (for feedbacks): {wb: 0x00, mirror: 'on', ...}
 			this.levels = {} // saturation, hue, ... last sent from here
-			this.camera = new ViscaCamera({ host: c.host, port: c.port, protocol: c.protocol, log })
+			this.pressedAt = {} // when a picture key was last pressed here (its state shows until read back)
+			this.camera = new ViscaCamera({
+				host: c.host,
+				port: c.port,
+				protocol: c.protocol,
+				log,
+				readSettings: c.readSettings,
+			})
 			this.link = new TrackXenLink({
 				address: c.trackxen,
 				pin: c.pin,
@@ -61,6 +68,7 @@ function createInstanceClass(base) {
 			this.setVariableDefinitions(definitions.VARIABLES)
 			this.setPresetDefinitions(definitions.presets(this, base))
 			this.camera.on('status', () => this.refresh())
+			this.camera.on('values', () => this.refresh())
 			this.link.on('change', () => {
 				this.control.linkChanged()
 				this.refresh()

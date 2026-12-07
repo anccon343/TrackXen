@@ -66,11 +66,27 @@ picture settings, sent straight to the camera over VISCA (TrackXen isn't needed)
   Medium / High, anti-flicker Off / 50 Hz / 60 Hz, mirror, flip (ceiling mount).
 
 A value only changes in the mode that sets it by hand: red/blue gain in white balance Manual, iris in
-exposure Manual or Iris priority, and so on. The module doesn't read settings back from the camera:
-a mode button lights up when it was the last one pressed here, and saturation, hue, brightness and
-contrast step from the last value sent here (the camera default at first). The commands are the
-Sony VISCA set as PTZOptics and BirdDog list it; a command a camera doesn't have is logged as
-"syntax error" and does nothing.
+exposure Manual or Iris priority, and so on. The commands are the Sony VISCA set as PTZOptics and
+BirdDog list it; a command a camera doesn't have is logged as "syntax error" and does nothing.
+
+### Feedback: what the camera really has
+
+The module reads the camera's settings back over VISCA, one question at a time: the whole set every
+4 seconds, and a changed setting a quarter of a second after its key is pressed. So the keys show what
+the camera has, also when it was changed on its web page or with a remote:
+
+- mode keys light up green for the camera's mode (white balance, exposure, focus, noise reduction,
+  anti-flicker, power); switches say ON/OFF (mirror, flip, B&W, backlight, exposure compensation, auto
+  sharpness), and a toggle starts from the camera's state;
+- up/down keys show the value: red/blue gain, kelvin, iris, shutter, gain, brightness, exposure
+  compensation (-7 to +7), sharpness, WDR, saturation, hue, brightness and contrast; saturation and the
+  others step from the camera's value;
+- variables for all of these, plus focus, power, noise reduction, anti-flicker and the zoom position.
+
+A camera that doesn't answer a question ("syntax error" twice) isn't asked it again; that key then
+shows the last setting sent from here. Iris, shutter and gain are positions in the camera's own table,
+not f-stops or seconds. **Read the camera's settings back** in the connection's settings switches this
+off (only the 2-second "answering?" question is sent then).
 
 **Picture: set a value** sets red/blue gain, iris, shutter, gain and the others to an exact number.
 

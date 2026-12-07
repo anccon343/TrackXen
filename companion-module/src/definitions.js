@@ -100,7 +100,69 @@ const PICTURE_STATES = [
 	]),
 	...NOISE_LEVELS.map((c) => ({ id: `noise=${c.id}`, label: `Noise reduction: ${c.label}` })),
 	...FLICKER.map((c) => ({ id: `flicker=${c.id}`, label: `Anti-flicker: ${c.label}` })),
+	{ id: 'focus=auto', label: 'Focus: auto' },
+	{ id: 'focus=manual', label: 'Focus: manual' },
+	{ id: 'power=on', label: 'Power: on' },
+	{ id: 'power=standby', label: 'Power: standby' },
 ]
+
+/** What the camera reads back after a setting is changed from here. */
+const READ_BACK = {
+	wb: ['wb', 'red_gain', 'blue_gain', 'colour_temperature'],
+	ae: ['ae', 'iris', 'shutter', 'gain', 'brightness'],
+	noise: ['noise2d', 'noise3d'],
+	exposure_compensation: ['exposure_compensation_on', 'exposure_compensation'],
+	focus: ['focus_mode'],
+}
+const PRESS_WINS_MS = 1500 // a key pressed here shows its new state until the camera has been read again
+
+/**
+ * A picture setting as the camera has it (read back over VISCA); just after a press here, or for a camera
+ * that doesn't answer that inquiry, as last sent from here. undefined: not known.
+ */
+function pictureState(self, key) {
+	const sent = self.picture[key]
+	if (sent !== undefined && Date.now() - (self.pressedAt[key] || 0) < PRESS_WINS_MS) return sent
+	const v = self.camera.values || {}
+	const onOff = (x, on, off = 'off', yes = 'on') => (x === undefined ? undefined : x === on ? yes : off)
+	let actual
+	switch (key) {
+		case 'wb':
+		case 'ae':
+		case 'flicker':
+			actual = v[key]
+			break
+		case 'noise':
+			if (v.noise2d !== undefined && v.noise3d !== undefined) {
+				const n = NOISE_LEVELS.find((c) => c.d2 === v.noise2d && c.d3 === v.noise3d)
+				actual = n ? n.id : 'custom'
+			}
+			break
+		case 'exposure_compensation':
+			actual = onOff(v.exposure_compensation_on, 0x02)
+			break
+		case 'black_and_white':
+			actual = onOff(v.black_and_white, 0x04)
+			break
+		case 'focus':
+			actual = onOff(v.focus_mode, 0x02, 'manual', 'auto')
+			break
+		case 'power':
+			actual = onOff(v.power, 0x02, 'standby', 'on')
+			break
+		default: // backlight, sharpness_auto, mirror, flip: 02 on, 03 off
+			actual = onOff(v[key], 0x02)
+	}
+	return actual ?? sent
+}
+
+/** Saturation, hue, ...: as the camera has it, or as last sent from here (just after a press, or not read). */
+function levelNow(self, id) {
+	const sent = self.levels[id]
+	if (sent !== undefined && Date.now() - (self.pressedAt[id] || 0) < PRESS_WINS_MS) return sent
+	const read = (self.camera.values || {})[id]
+	return read ?? sent
+}
 
 const ON_OFF_TOGGLE = [
 	{ id: 'on', label: 'On' },
@@ -139,12 +201,14 @@ function actions(self, base) {
 	const tracking = () => self.link.camera || {}
 	const remember = (key, value) => {
 		self.picture[key] = value
+		self.pressedAt[key] = Date.now()
+		self.camera.refresh(READ_BACK[key] || [key])
 		self.refresh()
 	}
 	const setSwitch = (what, how) => {
 		const w = SWITCHES[what]
 		if (!w) return
-		const on = how === 'toggle' ? self.picture[what] !== 'on' : how === 'on'
+		const on = how === 'toggle' ? pictureState(self, what) !== 'on' : how === 'on'
 		self.camera.command(w.send(on))
 		remember(what, on ? 'on' : 'off')
 	}
@@ -266,8 +330,10 @@ function actions(self, base) {
 					],
 				},
 			],
-			callback: ({ options }) =>
-				self.camera.command(options.mode === 'manual' ? messages.focusManual() : messages.focusAuto()),
+			callback: ({ options }) => {
+				self.camera.command(options.mode === 'manual' ? messages.focusManual() : messages.focusAuto())
+				remember('focus', options.mode === 'manual' ? 'manual' : 'auto')
+			},
 		},
 		focus_one_push: {
 			name: 'Focus: one push (focus once)',
@@ -310,7 +376,10 @@ function actions(self, base) {
 					],
 				},
 			],
-			callback: ({ options }) => self.camera.command(messages.power(options.power !== 'standby')),
+			callback: ({ options }) => {
+				self.camera.command(messages.power(options.power !== 'standby'))
+				remember('power', options.power === 'standby' ? 'standby' : 'on')
+			},
 		},
 		exposure_mode: {
 			name: 'Exposure: mode',
@@ -405,6 +474,7 @@ function actions(self, base) {
 				if (!a) return
 				// a step is never sent twice: a lost acknowledgement would step twice
 				self.camera.command(messages.adjust(a.step, Number(options.step)), Number(options.step) === 0)
+				self.camera.refresh([options.what])
 			},
 		},
 		picture_set: {
@@ -426,12 +496,13 @@ function actions(self, base) {
 				const a = ADJUST[options.what]
 				if (!a || a.direct === null) return
 				self.camera.command(messages.direct(a.direct, Math.min(a.max, Number(options.value))))
+				self.camera.refresh([options.what])
 			},
 		},
 		picture_level: {
 			name: 'Picture: saturation, hue, brightness or contrast',
 			description:
-				'Up/down step from the last value sent from here (the camera default at first): the camera is not asked.',
+				"Up/down step from the camera's value (read back), or from the last value sent from here when the camera doesn't say.",
 			options: [
 				{ type: 'dropdown', id: 'what', label: 'Setting', default: 'saturation', choices: LEVEL_CHOICES },
 				{
@@ -451,7 +522,7 @@ function actions(self, base) {
 			callback: ({ options }) => {
 				const l = LEVELS[options.what]
 				if (!l) return
-				const now = self.levels[options.what] ?? l.start
+				const now = levelNow(self, options.what) ?? l.start
 				const next = {
 					up: now + 1,
 					down: now - 1,
@@ -460,6 +531,8 @@ function actions(self, base) {
 				}[options.how]
 				const value = Math.max(l.min, Math.min(l.max, Math.round(next ?? now)))
 				self.levels[options.what] = value
+				self.pressedAt[options.what] = Date.now()
+				self.camera.refresh([options.what])
 				if (options.what === 'saturation') self.camera.command(messages.saturation(value))
 				else if (options.what === 'hue') self.camera.command(messages.hue(value))
 				else self.camera.command(messages.direct(l.direct, value))
@@ -676,13 +749,16 @@ function feedbacks(self, base) {
 		},
 		picture: {
 			type: 'boolean',
-			name: 'Picture: lit when this setting was the last one sent from here',
-			description: 'The camera is not asked: a change made elsewhere (web page, remote) does not show.',
+			name: 'Picture: lit when the camera has this setting',
+			description:
+				"Read back from the camera every few seconds (and just after a press here). A camera that doesn't " +
+				'answer that question: the last setting sent from here.',
 			defaultStyle: { bgcolor: combineRgb(0, 110, 70), color: white },
 			options: [{ type: 'dropdown', id: 'state', label: 'Setting', default: 'wb=0', choices: PICTURE_STATES }],
 			callback: ({ options }) => {
 				const [key, value] = String(options.state).split('=')
-				return self.picture[key] !== undefined && String(self.picture[key]) === value
+				const now = pictureState(self, key)
+				return now !== undefined && String(now) === value
 			},
 		},
 		speed_is: {
@@ -737,7 +813,22 @@ const VARIABLES = [
 	{ variableId: 'last_preset', name: 'Last preset recalled from here' },
 	{ variableId: 'white_balance', name: 'White balance mode last set from here' },
 	{ variableId: 'exposure_mode', name: 'Exposure mode last set from here' },
-	...Object.entries(LEVELS).map(([id, l]) => ({ variableId: id, name: `${l.label} last set from here` })),
+	...Object.entries(LEVELS).map(([id, l]) => ({ variableId: id, name: `${l.label} (the camera's)` })),
+	{ variableId: 'red_gain', name: 'Red gain' },
+	{ variableId: 'blue_gain', name: 'Blue gain' },
+	{ variableId: 'kelvin', name: 'Colour temperature (e.g. 5600K)' },
+	{ variableId: 'iris', name: "Iris (position in the camera's table)" },
+	{ variableId: 'shutter', name: "Shutter (position in the camera's table)" },
+	{ variableId: 'gain', name: "Gain (position in the camera's table)" },
+	{ variableId: 'brightness', name: 'Brightness (exposure mode Bright)' },
+	{ variableId: 'exposure_compensation', name: 'Exposure compensation (-7 to +7)' },
+	{ variableId: 'sharpness', name: 'Sharpness' },
+	{ variableId: 'wdr', name: 'WDR strength' },
+	{ variableId: 'noise', name: 'Noise reduction (Off / Low / Medium / High / Custom)' },
+	{ variableId: 'flicker', name: 'Anti-flicker (Off / 50 Hz / 60 Hz)' },
+	{ variableId: 'focus', name: 'Focus (Auto / Manual)' },
+	{ variableId: 'power', name: 'Power (On / Standby)' },
+	{ variableId: 'zoom_position', name: 'Zoom position (VISCA, from the camera)' },
 ]
 
 /** @returns {import('@companion-module/base').CompanionVariableValues} */
@@ -763,9 +854,34 @@ function variableValues(self) {
 	}
 	for (let n = 1; n <= 5; n++) values[`app_settings_name_${n}`] = names[n - 1] || `Profile ${n}`
 	const label = (list, id) => (id === undefined ? '' : (list.find((c) => c.id === id) || {}).label || '')
-	values.white_balance = label(WHITE_BALANCE, self.picture.wb)
-	values.exposure_mode = label(EXPOSURE_MODES, self.picture.ae)
-	for (const id of Object.keys(LEVELS)) values[id] = self.levels[id] === undefined ? '-' : String(self.levels[id])
+	values.white_balance = label(WHITE_BALANCE, pictureState(self, 'wb'))
+	values.exposure_mode = label(EXPOSURE_MODES, pictureState(self, 'ae'))
+	for (const id of Object.keys(LEVELS)) {
+		const now = levelNow(self, id)
+		values[id] = now === undefined ? '-' : String(now)
+	}
+	const read = self.camera.values || {}
+	const show = (x, f = String) => (x === undefined ? '-' : f(x))
+	for (const id of [
+		'red_gain',
+		'blue_gain',
+		'iris',
+		'shutter',
+		'gain',
+		'brightness',
+		'sharpness',
+		'wdr',
+		'zoom_position',
+	]) {
+		values[id] = show(read[id])
+	}
+	values.kelvin = show(read.colour_temperature, (x) => `${2500 + x * 100}K`)
+	values.exposure_compensation = show(read.exposure_compensation, (x) => (x > 7 ? `+${x - 7}` : String(x - 7)))
+	const noise = pictureState(self, 'noise')
+	values.noise = noise === undefined ? '-' : noise === 'custom' ? 'Custom' : label(NOISE_LEVELS, noise)
+	values.flicker = show(pictureState(self, 'flicker'), (x) => label(FLICKER, Number(x)))
+	values.focus = show(pictureState(self, 'focus'), (x) => (x === 'auto' ? 'Auto' : 'Manual'))
+	values.power = show(pictureState(self, 'power'), (x) => (x === 'on' ? 'On' : 'Standby'))
 	return values
 }
 
@@ -949,6 +1065,7 @@ function presets(self, base) {
 		{ text: lines('FOCUS', 'AUTO') },
 		{
 			down: [act('focus_mode', { mode: 'auto' })],
+			fb: [fb('picture', { state: 'focus=auto' }, { bgcolor: C.on, color: C.text })],
 		},
 	)
 	key(
@@ -958,6 +1075,7 @@ function presets(self, base) {
 		{ text: lines('FOCUS', 'MANUAL') },
 		{
 			down: [act('focus_mode', { mode: 'manual' })],
+			fb: [fb('picture', { state: 'focus=manual' }, { bgcolor: C.on, color: C.text })],
 		},
 	)
 	key(
@@ -1195,8 +1313,16 @@ function presets(self, base) {
 
 	// --- picture: white balance, colour, exposure, picture ---
 	const lit = (state, text) => fb('picture', { state }, { bgcolor: C.on, color: C.text, ...(text ? { text } : {}) })
+	const VALUE_OF = { colour_temperature: 'kelvin' } // the variable that shows an ADJUST value
+	/** An up/down key: the name, the arrow, and the camera's value (RESET keys: no value). */
 	const adjust = (id, category, name, text, what, step, bg) =>
-		key(id, category, name, { text, bg }, { down: [act('picture_adjust', { what, step })] })
+		key(
+			id,
+			category,
+			name,
+			{ text: step === 0x00 ? text : lines(text, v(VALUE_OF[what] || what)), bg },
+			{ down: [act('picture_adjust', { what, step })] },
+		)
 	const level = (id, category, name, text, what, how, bg) =>
 		key(id, category, name, { text, bg }, { down: [act('picture_level', { what, how, value: 7 })] })
 	/** A switch: OFF / ON on the key once it was set from here. */
@@ -1408,7 +1534,7 @@ function presets(self, base) {
 		dial(
 			`dial_${what}`,
 			`Dial: ${ADJUST[what].label.toLowerCase()} (press: default)`,
-			lines(text, `${DOWN}  ${UP}`),
+			lines(text, `${DOWN} ${v(VALUE_OF[what] || what)} ${UP}`),
 			[act('picture_adjust', { what, step: 0x03 })],
 			[act('picture_adjust', { what, step: 0x02 })],
 			[act('picture_adjust', { what, step: 0x00 })],
@@ -1433,6 +1559,7 @@ function presets(self, base) {
 		{ text: lines('POWER', 'ON'), bg: C.camera },
 		{
 			down: [act('power', { power: 'on' })],
+			fb: [fb('picture', { state: 'power=on' }, { bgcolor: C.on, color: C.text })],
 		},
 	)
 	key(
@@ -1442,6 +1569,7 @@ function presets(self, base) {
 		{ text: 'STANDBY', bg: C.camera },
 		{
 			down: [act('power', { power: 'standby' })],
+			fb: [fb('picture', { state: 'power=standby' }, { bgcolor: C.on, color: C.text })],
 		},
 	)
 	key(

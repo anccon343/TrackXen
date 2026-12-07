@@ -1365,6 +1365,15 @@ path at 40 degrees in 8 s; arriving within 0.2 degrees; in the simulator over VI
   pad around HOME, Slow/Medium/Fast speeds, Presets 1-16, Audio follow, On air toggle, target,
   position and status keys, Stream Deck + dials (speeds, zoom/focus nudges, picture values). The preset
   test checks every action option and choice, the feedback styles and the label lengths.
+- **Feedback from the camera itself (module 1.3.0):** the module reads the camera's settings back over VISCA
+  (28 inquiries: power, focus, white balance, exposure, gains, kelvin, iris/shutter/gain, sharpness, WDR,
+  noise, flicker, mirror/flip, B&W, saturation, hue, brightness, contrast, zoom position), one at a time,
+  a round every 4 s and a changed setting 250 ms after its key. Replies are matched by sequence number
+  (Sony header) or as the one waiting (plain VISCA); an inquiry the camera answers with "syntax error"
+  twice is left out. Mode keys light for the camera's mode, switches say ON/OFF and toggle from the
+  camera's state, up/down keys and dials show the value; a press shows at once and the read-back takes
+  over after 1.5 s. TrackXen's virtual P400 answers only power and zoom: the rest were left out as meant.
+  An option switches the reading off. 32 module tests.
 
 ## Audits
 

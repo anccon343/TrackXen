@@ -339,7 +339,7 @@ firmware too (it needs no BirdDog REST API).
      camera without TrackXen.
    - **TrackXen's PIN**: only if the PIN is on (section 9).
 4. Drag ready-made buttons from the connection's **Presets** (one look throughout: a tint per category,
-   ON/OFF in words, lit when on): arrows as a pad, speeds, zoom, focus, camera presets 1-16 (and saving
+   ON/OFF in words, lit when on; the picture keys show what the camera really has, read back from it): arrows as a pad, speeds, zoom, focus, camera presets 1-16 (and saving
    them), power, Stream Deck + dials, the picture (White balance, Colour, Exposure, Picture: kelvin, red/blue
    gain, saturation, hue, brightness, contrast, iris, shutter, gain, sharpness, noise reduction, WDR,
    anti-flicker, mirror, flip...), and the TrackXen buttons (Auto tracking, status, Profiles 1-5, the loop, the
