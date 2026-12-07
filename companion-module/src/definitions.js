@@ -371,6 +371,33 @@ function actions(self, base) {
 					return self.link.command({ type: 'audio_follow', on })
 				}),
 		},
+		tx_loop: {
+			name: 'TrackXen: Loop between shots A and B',
+			description:
+				'The camera glides between the two shots set on TrackXen\'s Loop tab, eased, pausing at each end. Stop slows it down softly.',
+			options: [
+				{
+					type: 'dropdown',
+					id: 'what',
+					label: 'Loop',
+					default: 'toggle',
+					choices: [
+						{ id: 'toggle', label: 'Start / stop the loop' },
+						{ id: 'start', label: 'Start the loop' },
+						{ id: 'stop', label: 'Stop' },
+						{ id: 'ab', label: 'Once A → B' },
+						{ id: 'ba', label: 'Once B → A' },
+					],
+				},
+			],
+			callback: ({ options }) =>
+				linked('Loop', () => {
+					const what = options.what
+					if (what === 'stop') return self.link.command({ type: 'loop', action: 'stop' })
+					if (what === 'toggle') return self.link.command({ type: 'loop', action: 'toggle', mode: 'loop' })
+					return self.link.command({ type: 'loop', action: 'start', mode: what === 'start' ? 'loop' : what })
+				}),
+		},
 		tx_view_initial: {
 			name: "TrackXen: go to the camera's home position",
 			options: [],
@@ -463,6 +490,13 @@ function feedbacks(self, base) {
 			options: [],
 			callback: () => Boolean(cam() && cam().audio_follow),
 		},
+		tx_loop: {
+			type: 'boolean',
+			name: 'TrackXen: the camera is looping between A and B',
+			defaultStyle: { bgcolor: combineRgb(40, 110, 200), color: white },
+			options: [],
+			callback: () => Boolean(cam() && cam().loop),
+		},
 		last_preset: {
 			type: 'boolean',
 			name: 'Preset: the last one recalled from here',
@@ -487,6 +521,7 @@ const VARIABLES = [
 		name: `TrackXen: name of profile ${n}`,
 	})),
 	{ variableId: 'on_air', name: 'TrackXen: on air (On air / Off air)' },
+	{ variableId: 'loop', name: 'TrackXen: loop (Looping / Off / Set A and B)' },
 	{ variableId: 'pan', name: 'TrackXen: pan in degrees' },
 	{ variableId: 'tilt', name: 'TrackXen: tilt in degrees' },
 	{ variableId: 'zoom', name: 'TrackXen: zoom position' },
@@ -508,6 +543,7 @@ function variableValues(self) {
 		app_settings: cam ? String(cam.slot + 1) : '',
 		app_settings_name: cam ? names[cam.slot] || '' : '',
 		on_air: cam ? (cam.on_air ? 'On air' : 'Off air') : '',
+		loop: cam ? (cam.loop ? 'Looping' : cam.loop_ready === false ? 'Set A and B' : 'Off') : '',
 		pan: cam && cam.pose ? cam.pose.pan.toFixed(1) : '',
 		tilt: cam && cam.pose ? cam.pose.tilt.toFixed(1) : '',
 		zoom: cam && cam.pose ? String(cam.pose.zoom) : '',
@@ -716,6 +752,33 @@ function presets(self, base) {
 		[{ actionId: 'tx_on_air', options: { on: 'auto' } }],
 		[],
 		[unavailable],
+	)
+	button(
+		'tx_loop',
+		'TrackXen',
+		'Loop A ↔ B: start / stop',
+		'LOOP\\nA ↔ B',
+		[{ actionId: 'tx_loop', options: { what: 'toggle' } }],
+		[],
+		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
+	)
+	button(
+		'tx_loop_ab',
+		'TrackXen',
+		'Loop: once A → B',
+		'ONCE\\nA → B',
+		[{ actionId: 'tx_loop', options: { what: 'ab' } }],
+		[],
+		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
+	)
+	button(
+		'tx_loop_ba',
+		'TrackXen',
+		'Loop: once B → A',
+		'ONCE\\nB → A',
+		[{ actionId: 'tx_loop', options: { what: 'ba' } }],
+		[],
+		[{ feedbackId: 'tx_loop', options: {} }, unavailable],
 	)
 	button('tx_stop_all', 'TrackXen', 'STOP ALL', 'STOP\\nALL', [{ actionId: 'tx_stop_all', options: {} }], [], [], {
 		bgcolor: combineRgb(200, 0, 0),

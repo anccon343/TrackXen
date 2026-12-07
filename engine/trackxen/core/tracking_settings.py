@@ -261,6 +261,24 @@ class PresetLink(FiniteModel):
     slot: int = Field(0, ge=0, lt=SLOTS)
 
 
+class LoopPoint(View):
+    """One end of the loop: a viewing angle, and the camera preset it was taken from (0: the view as it was)."""
+
+    preset: int = Field(0, ge=0, le=128)
+
+
+class LoopSettings(FiniteModel):
+    """The loop between two shots (control/loop.py): one per camera, whatever the profile."""
+
+    a: LoopPoint = Field(default_factory=LoopPoint)
+    b: LoopPoint = Field(default_factory=LoopPoint)
+    duration: float = Field(10.0, ge=0.5, le=600.0)  # s per move
+    easing: Literal["linear", "ease_in", "ease_out", "ease_in_out"] = "ease_in_out"
+    ease: float = Field(0.5, ge=0.1, le=0.8)  # how strong the easing is (the curve's influence)
+    hold: float = Field(2.0, ge=0.0, le=120.0)  # s at each end
+    zoom: bool = True  # the zoom moves too (off: it stays as it is)
+
+
 def sensitivity_gain(sensitivity: int) -> float:
     """Tracking Sensitivity 1..10 as the controller's correction gain (7 -> 1.6)."""
     return 0.4 + 0.2 * (sensitivity - 1)

@@ -11,6 +11,7 @@ use it day to day.
 - [Profiles](#profiles)
 - [Areas](#areas)
 - [The settings pages](#the-settings-pages)
+- [Loop between two shots](#loop-between-two-shots)
 - [Beyond the camera picture](#beyond-the-camera-picture)
 - [Tuning tips](#tuning-tips)
 - [How it works with the cameras](#how-it-works-with-the-cameras)
@@ -135,6 +136,29 @@ to do with !.
 **10. Preset actions** (optional; shared by all 5 profiles)
 - Per camera preset: **Start** (start tracking with the chosen profile once the camera is there),
   **Stop** (stop tracking), or – (like any manual move).
+
+## Loop between two shots
+
+The **Loop** tab glides a camera between shot **A** and shot **B** and back, over and over, with a
+pause at each end; or once, A → B or B → A.
+
+- **Shots A and B:** the camera's view now, or a camera preset's view (the camera goes there and takes it).
+- **Easing**, as keyframes in an editing program: Linear, Ease in (slow start), Ease out (slow stop) or
+  Ease in-out (both), with an **Easing strength** (10–80 %, a cubic Bézier curve's influence).
+- **Time per move** (1–120 s on the slider, up to 600 s), **Pause at each end** (0–30 s), **Zoom too**.
+- A picture of one round shows the curve and a dot where the camera is on it.
+- TrackXen drives the camera along the eased path itself: every control tick the path's speed plus a
+  correction for where the camera really is, as the nearest speed step (a step changes only once the
+  wanted speed is clearly nearer the next one). The zoom moves evenly in field of view, and its speed
+  per step is learned from the camera's zoom positions. Pan, tilt and zoom keep one clock, so they
+  arrive together.
+- The fastest time the camera can do between the two shots is shown, and a shorter time is lengthened
+  to it. Slower than the camera's slowest speed step, it can only go and stop in turns; the page says
+  from how many seconds on.
+- Auto tracking goes off while it runs. A manual move, a preset, auto tracking, STOP ALL, a lost camera
+  position, or a camera that doesn't follow the path (another controller) ends it. **Stop** slows down
+  over 0.6 s. Audio follow leaves a looping camera alone.
+- From Companion: start/stop, once A → B / B → A, a "looping" feedback and variable.
 
 ## Beyond the camera picture
 

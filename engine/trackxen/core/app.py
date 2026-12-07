@@ -35,7 +35,7 @@ FREED_QUIET = 1.0  # s without FreeD (on a camera set up for it) before its prob
 ERROR_LOG_EVERY = 10.0  # s: an error that repeats in a loop is logged at most this often
 
 
-LIVE_CAMERA_FIELDS = {"slots", "active_slot", "preset_links", "faces", "vmix_input"}  # edited through commands
+LIVE_CAMERA_FIELDS = {"slots", "active_slot", "preset_links", "faces", "vmix_input", "loop"}  # edited through commands
 
 
 def as_bool(value) -> bool:
@@ -165,6 +165,7 @@ class App:
                 await self._open_link(cam.id, link)
             session = CameraSession(cam, link, self.counters, self.log)
             session.face_names = self.faces.names
+            session.save = self._save_settings
             carried = self._carry.pop(cam.id, None)
             if carried:  # Audio follow and On Air stay as the operator set them, and on air as vMix last said
                 session.audio_follow, session.on_air_manual, session.on_air_tally = carried  # (apply_config)
@@ -203,7 +204,7 @@ class App:
                 if cam.id in running:
                     old = running[cam.id]
                     cam.slots, cam.active_slot, cam.preset_links = old.slots, old.active_slot, old.preset_links
-                    cam.faces, cam.vmix_input = old.faces, old.vmix_input
+                    cam.faces, cam.vmix_input, cam.loop = old.faces, old.vmix_input, old.loop
             config.vmix, config.mixer, config.audio = self.config.vmix, self.config.mixer, self.config.audio
             config.detection = self.config.detection
         else:  # a show file from elsewhere: faces it names that this PC doesn't have are left out
@@ -740,6 +741,8 @@ class App:
             session.click_center(float(cmd["x"]), float(cmd["y"]))
         elif kind == "initialize":  # "slot" (the selected profile) or "all"
             session.initialize("all" if cmd.get("scope") == "all" else "slot")
+        elif kind == "loop":  # the loop between two shots: "set", "capture", "start", "stop"
+            return self._loop_command(session, cmd)
         elif kind == "save":  # Save: changes made on the tracking screen are kept
             if self.config_path:
                 self.config.save(self.config_path)
@@ -747,6 +750,35 @@ class App:
         else:
             return {"ok": False, "error": f"unknown command {kind}"}
         return {"ok": True}
+
+    def _loop_command(self, session: CameraSession, cmd: dict) -> dict:
+        action = cmd.get("action")
+        if action == "set":  # settings (saved at once: they belong to the camera, not to a profile)
+            session.loop_update(cmd["settings"])
+            self._save_settings()
+        elif action == "capture":  # point "a" or "b": the view now, or a camera preset's view (preset 1..)
+            session.loop_capture(str(cmd["point"]), int(cmd.get("preset", 0)))
+        elif action == "start":  # mode "loop" (until stopped), "ab" or "ba" (one move)
+            session.loop_start(str(cmd.get("mode", "loop")))
+        elif action == "stop":
+            session.loop_stop()
+        elif action == "toggle":  # (Companion: one button)
+            if session.loop:
+                session.loop_stop()
+            else:
+                session.loop_start(str(cmd.get("mode", "loop")))
+        else:
+            return {"ok": False, "error": f"unknown loop action {action}"}
+        return {"ok": True, "loop": session.loop_status(time.monotonic())}
+
+    def _save_settings(self) -> None:
+        """Save the settings now (a change that doesn't wait for Save); a failure goes to the log."""
+        if not self.config_path:
+            return
+        try:
+            self.config.save(self.config_path)
+        except OSError as e:  # e.g. a full disk, or the file held open on Windows
+            self._log_error("settings", f"can't save the settings: {e}")
 
     def slots(self, camera: str) -> dict:
         """The camera's profiles and preset actions, for the settings pages."""

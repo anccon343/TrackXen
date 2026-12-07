@@ -36,6 +36,10 @@ press and the matching stop action on release.
 
 Presets are counted from 1, like TrackXen and BirdUI (preset 1 is VISCA preset 0).
 
+**Loop A ↔ B** starts and stops TrackXen's loop between two shots (set them on TrackXen's Loop tab):
+the camera glides there and back, eased, pausing at each end; it lights up while looping. **Once
+A → B** / **Once B → A** make a single move. A move button pressed meanwhile ends the loop.
+
 ### When TrackXen starts or stops
 
 The module asks TrackXen every second. A move that started through TrackXen goes on directly if

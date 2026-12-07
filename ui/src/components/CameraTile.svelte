@@ -73,6 +73,7 @@
     <span class="num" class:active={camera.tracking}>{index + 1}</span>
     <span class="name">{camera.name}</span>
     {#if camera.on_air}<span class="badge live-badge" title={camera.on_air_manual === null ? "On Program in vMix" : "On air (manual switch)"}>ON AIR</span>{/if}
+    {#if camera.loop?.running}<span class="badge loop-badge" title="Looping between shots A and B">LOOP</span>{/if}
     {#if camera.state !== "idle"}<span class="badge state-{camera.state}">{STATE_TEXT[camera.state] ?? camera.state}</span>{/if}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <span class="auto" onclick={(e) => e.stopPropagation()} ondblclick={(e) => e.stopPropagation()}>
@@ -109,6 +110,7 @@
   .tile.selected { border-color: var(--accent); }
   .tile.live { border-color: var(--tally-program); box-shadow: 0 0 0 1px var(--tally-program); }
   .live-badge { background: var(--tally-program); }
+  .loop-badge { background: var(--blue); color: #fff; }
   header { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--panel-2); }
   .num { width: 28px; height: 28px; display: grid; place-items: center; background: #555; font-weight: 700;
          border-radius: 3px; flex: none; }

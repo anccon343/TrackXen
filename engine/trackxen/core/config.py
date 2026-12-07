@@ -15,7 +15,8 @@ from typing import Annotated, Literal
 from pydantic import Field, PrivateAttr, ValidationError, ValidationInfo, field_validator, model_validator
 
 from trackxen.control.controller import DEFAULT_PAN_SPEEDS, DEFAULT_TILT_SPEEDS, Framing, Motion
-from trackxen.core.tracking_settings import SLOTS, AppSettings, FiniteModel, PresetLink, bad_value, default_slots
+from trackxen.core.tracking_settings import (SLOTS, AppSettings, FiniteModel, LoopSettings, PresetLink, bad_value,
+                                             default_slots)
 from trackxen.rules.audio import AudioFollowConfig
 
 Port = Annotated[int, Field(ge=1, le=65535)]
@@ -108,6 +109,7 @@ class CameraConfig(FiniteModel):
     preset_links: dict[int, PresetLink] = Field(default_factory=dict)  # preset number (1..) -> behaviour
     faces: list[FaceRef] = Field(default_factory=list, max_length=7)  # registered faces, highest priority first
     vmix_input: str = ""  # the vMix input showing this camera (input key; its number also works)
+    loop: LoopSettings = Field(default_factory=LoopSettings)  # the loop between two shots
 
     @model_validator(mode="before")
     @classmethod

@@ -178,6 +178,8 @@ test('with TrackXen: its buttons, feedbacks and variables come alive, and go whe
 		assert.equal(feedback('tx_state', { state: 'tracking' }), true)
 		assert.equal(feedback('tx_app_settings', { slot: 2 }), true)
 		assert.equal(feedback('tx_on_air'), true)
+		assert.equal(feedback('tx_loop'), false)
+		assert.equal(v.loop, 'Off')
 		assert.equal(feedback('trackxen_linked'), true)
 		assert.equal(feedback('trackxen_unavailable'), false)
 
@@ -188,7 +190,8 @@ test('with TrackXen: its buttons, feedbacks and variables come alive, and go whe
 		action('tx_clear_target')
 		action('tx_view_initial')
 		action('preset_recall', { preset: 7 })
-		assert.ok(await until(() => tx.commands.length === 7))
+		action('tx_loop', { what: 'ab' })
+		assert.ok(await until(() => tx.commands.length === 8))
 		const byType = (a, b) => a.type.localeCompare(b.type)
 		assert.deepEqual(
 			[...tx.commands].sort(byType),
@@ -200,6 +203,7 @@ test('with TrackXen: its buttons, feedbacks and variables come alive, and go whe
 				{ type: 'clear_target', camera: 'cam1' },
 				{ type: 'view', what: 'initial', camera: 'cam1' },
 				{ type: 'preset', number: 7, camera: 'cam1' },
+				{ type: 'loop', action: 'start', mode: 'ab', camera: 'cam1' },
 			].sort(byType),
 		) // (sent side by side, so they may arrive in any order)
 

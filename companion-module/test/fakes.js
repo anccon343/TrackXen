@@ -151,6 +151,8 @@ function camera(id, host, fields = {}) {
 		on_air: false,
 		on_air_manual: null,
 		audio_follow: false,
+		loop: false,
+		loop_ready: true,
 		pose: { pan: 1.5, tilt: -2.25, zoom: 2266 },
 		...fields,
 	}

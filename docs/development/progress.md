@@ -1325,6 +1325,21 @@ and `no_target`; the target shows as "Person 3"; the "Phase 2 test page" link is
 the troubleshooting table pointed at the wrong setup page for "Resume after a manual move" (page 3, not 4).
 Tests: pytest, svelte-check, the Companion tests.
 
+## 2026-12-07: loop between two shots
+
+A camera can glide between two shots, A and B, over and over (or once), eased like keyframes: Linear, Ease
+in, Ease out, Ease in-out, with a strength. New: `control/loop.py` (the curves as cubic Béziers, the path in
+pan, tilt and log field of view, a follower that sends speed steps with hysteresis, learns the zoom's speed
+per step, creeps at the slowest step below it, and stops a camera that doesn't follow), `LoopSettings` on the
+camera (kept over Apply, saved at once), the session's start/stop/capture (from the view or a preset) and
+its rules (tracking off; a manual move, a preset, tracking on, STOP ALL, a lost position end it; Stop slows
+down over 0.6 s; audio follow leaves it alone), the `loop` command, the **Loop** tab (a picture of one round
+with a live dot, easing buttons with their curves, the fastest possible time) and a LOOP badge, and the
+Companion action, feedback, variable and buttons.
+Measured against a simulated camera (60 ms command delay, 40 ms position delay): within 1 degree of the
+path at 40 degrees in 8 s; arriving within 0.2 degrees; in the simulator over VISCA, A → B → A with zoom
+1500 → 6000 as set. 25 tests (`tests/test_loop.py`), the Companion tests.
+
 ## Audits
 
 - **End of Phase 2:** structure OK. Fixed: camera loops that could die silently; missing Origin check;

@@ -19,15 +19,18 @@ import asyncio
 import dataclasses
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from trackxen.control.camera import CameraLink, Pose
 from trackxen.control.controller import Controller, Observation, SpeedTable, cut_at_bottom
+from trackxen.control import loop as loops
 from trackxen.control.kalman import AngleKalman
 from trackxen.control.lens import Lens
 from trackxen.control.shaper import ManualShaper
 from trackxen.core.config import CameraConfig
-from trackxen.core.tracking_settings import (SLOTS, AppSettings, Area, PresetLink, View, default_slots, merge,
+from trackxen.core.tracking_settings import (SLOTS, AppSettings, Area, LoopPoint, LoopSettings, PresetLink, View,
+                                             default_slots, merge,
                                              manual_ramp, sensitivity_gain, smoothness_motion, view_area)
 from trackxen.rules import areas as rules
 from trackxen.rules.framing import Framer, Shot
@@ -45,6 +48,7 @@ STILL_BEFORE_RESUME = 1.0  # s the camera must be still before tracking restarts
 AREA_KINDS = ("priority", "fixed", "auto_select", "exclusion", "halting")
 PRESETS = 128  # VISCA preset numbers 0..127, shown as 1..128
 EDGES = ("left", "right", "top", "bottom")
+LOOP_STOP_RAMP = 0.6  # s: Stop on a loop slows the camera down over this long (STOP ALL stops at once)
 # What the operator calls the places "go to" moves to (the event log)
 VIEW_NAMES = {"initial": "home position", "left": "left limit", "right": "right limit", "top": "top limit",
               "bottom": "bottom limit", "priority": "keep-in-shot area", "auto_select": "pick area",
@@ -66,6 +70,7 @@ class Move:
     started: float
     deadline: float
     then_track: bool = False  # Camera Preset Link "On": start Auto Tracking when it is done
+    on_arrival: Callable[[Pose], None] | None = None  # e.g. take a loop point from a preset once there
 
 
 class CameraSession:
@@ -115,6 +120,11 @@ class CameraSession:
         self.manual_at = -1e9  # when the operator last moved this camera or picked its target
         self.cue: tuple[str, str, float, int] | None = None  # audio cue: (face id or "", label, deadline, channel)
         self.framing_mic: int | None = None  # the mic whose person an answered cue found (until the target changes)
+        self.loop: loops.LoopRunner | None = None  # the loop between two shots, while it runs
+        self.loop_follower = loops.Follower(SpeedTable(cfg.pan_speeds, cfg.tilt_speeds), self.lens.zoom_max)
+        self.loop_note = ""  # why the loop's time was lengthened (the camera can't go that fast)
+        self._stop_ramp: float | None = None  # a slow-down's ramp instead of the joystick's (a loop's Stop)
+        self.save: Callable[[], None] | None = None  # saves the settings (set by the app)
         self.refresh()
 
     @property
@@ -301,6 +311,8 @@ class CameraSession:
             if self.move:
                 self.move.then_track = False
             self.cue = None
+        if on and self.loop:
+            self._end_loop("auto tracking switched on")
         if on == self.tracking:
             if not on:
                 self.halt()  # (already off: a joystick move still slowing down stops at once, too)
@@ -362,6 +374,9 @@ class CameraSession:
         at most manual_ramp() s (0.5 s at 10; at 1 they are sent as they are).
         """
         now = time.monotonic()
+        if (pan or tilt or zoom) and self.loop:
+            self._end_loop("moved by hand")  # (the press takes over from the loop's speeds, ramped)
+        self._stop_ramp = None
         drive = (0, 0) if self._manual_active else self.last_command[:2]  # tracking's drive this press takes over
         if pan or tilt or zoom:
             self.manual_at, self.cue = now, None
@@ -380,12 +395,15 @@ class CameraSession:
         """Joystick speeds, pan and tilt ramped."""
         pose = self.link.pose_now()
         fov = None if pose is None else (self.lens.hfov(pose.zoom), self.lens.vfov(pose.zoom))
-        self.shaper.want(now, pan, tilt, manual_ramp(self.slot.smoothness), fov)
+        ramp = manual_ramp(self.slot.smoothness) if self._stop_ramp is None else self._stop_ramp
+        self.shaper.want(now, pan, tilt, ramp, fov)
         self._send(*self.shaper.steps(now), zoom)
 
     def halt(self) -> None:
         """Stop at once, never ramped (STOP ALL, the watchdog, tracking off, closing the camera): a joystick move
-        under way is over (a button still held starts again from rest with its next repeat)."""
+        under way is over (a button still held starts again from rest with its next repeat). A loop ends too."""
+        if self.loop:
+            self._end_loop("camera stopped")
         self.shaper.reset()
         self._manual_want, self.manual_until = (0, 0, 0), 0.0
         self._send(0, 0, 0)
@@ -418,6 +436,8 @@ class CameraSession:
         """An operator-requested absolute move; during tracking it counts as a manual operation."""
         _finite(view.pan, view.tilt, view.zoom)
         self.manual_at, self.cue = time.monotonic(), None
+        if self.loop:
+            self._end_loop(reason)
         if self.tracking:
             self._manual_operation(reason)
         self.go_to(view, reason)
@@ -429,6 +449,8 @@ class CameraSession:
         if not 1 <= number <= PRESETS:
             raise ValueError(f"preset number must be 1..{PRESETS}")
         self.manual_at, self.cue = time.monotonic(), None  # the operator framed this camera
+        if self.loop:
+            self._end_loop(f"preset {number} recalled")
         link = self.cfg.preset_links.get(number, PresetLink())
         then_track = link.auto_tracking == "on"
         if link.auto_tracking == "off":
@@ -508,6 +530,150 @@ class CameraSession:
         self._background.add(task)  # keep a reference until it is done
         task.add_done_callback(self._background.discard)
 
+    # --- loop between two shots (control/loop.py) ------------------------------------------------
+
+    def _shot(self, point: View) -> loops.Shot:
+        return loops.Shot(point.pan, point.tilt, point.zoom)
+
+    def loop_limits(self, settings: LoopSettings | None = None) -> dict:
+        """The fastest move between the loop's shots this camera can follow, and the slowest that is still
+        smooth (slower, it can only creep in small steps), in s; None where not known."""
+        lp = settings or self.cfg.loop
+        if not (lp.a.set and lp.b.set):
+            return {"fastest": None, "slowest_smooth": None}
+        a, b = self._shot(lp.a), self._shot(lp.b)
+        speeds = self.loop_follower.speeds
+        return {"fastest": loops.fastest(a, b, lp.easing, lp.ease, speeds, self.lens, lp.zoom,
+                                         max(self.loop_follower.zoom_rates)),
+                "slowest_smooth": loops.slowest_smooth(a, b, speeds)}
+
+    def loop_update(self, patch: dict) -> LoopSettings:
+        """Change the loop's settings (validated). A running loop takes them from its next move."""
+        data = self.cfg.loop.model_dump()
+        merge(data, patch)
+        self.cfg.loop = LoopSettings.model_validate(data)
+        if self.loop:
+            self.loop.plan = self._loop_plan(self.loop.plan.mode)
+        self.settings_rev += 1
+        return self.cfg.loop
+
+    def _loop_plan(self, mode: str) -> loops.LoopPlan:
+        lp = self.cfg.loop
+        fastest = self.loop_limits()["fastest"] or 0.0
+        self.loop_note = f"{lp.duration:g} s is too fast for this camera: {fastest:g} s" if fastest > lp.duration else ""
+        return loops.LoopPlan(self._shot(lp.a), self._shot(lp.b), max(lp.duration, fastest), lp.easing, lp.ease,
+                              lp.hold, lp.zoom, mode)
+
+    def loop_capture(self, point: str, preset: int = 0) -> None:
+        """Set loop point "a" or "b": the camera's view now, or (preset 1..) the camera preset's view: the preset
+        is recalled and the point taken once the camera stands still there."""
+        if point not in ("a", "b"):
+            raise ValueError("the loop point is a or b")
+        name = point.upper()
+        if not preset:
+            pose = self.require_pose()
+            self._set_loop_point(point, LoopPoint(set=True, pan=pose.pan, tilt=pose.tilt, zoom=pose.zoom))
+            self._event("loop", f"loop point {name}: the view now")
+            return
+        if not 1 <= preset <= PRESETS:
+            raise ValueError(f"preset number must be 1..{PRESETS}")
+        if self.tracking:
+            self.set_tracking(False, f"preset {preset} recalled for loop point {name}")
+        self.halt()  # (also a loop under way)
+        now = time.monotonic()
+
+        def arrived(pose: Pose) -> None:
+            self._set_loop_point(point, LoopPoint(set=True, pan=pose.pan, tilt=pose.tilt, zoom=pose.zoom, preset=preset))
+            self._event("loop", f"loop point {name}: preset {preset}")
+
+        move = self.move = Move(f"preset {preset} for loop point {name}", None, now, now + 20.0, on_arrival=arrived)
+
+        def failed() -> None:
+            if self.move is move:
+                self.move = None
+
+        self.manual_at, self.cue = now, None
+        self._spawn(self.link.recall_preset(preset - 1), f"preset {preset} recall", failed)
+
+    def _set_loop_point(self, point: str, value: LoopPoint) -> None:
+        setattr(self.cfg.loop, point, value)
+        self.settings_rev += 1
+        if self.save:
+            self.save()
+
+    def loop_start(self, mode: str = "loop") -> None:
+        """Start the loop ("loop": A -> B -> A ... until stopped) or one move ("ab" or "ba"). Auto tracking goes
+        off; the camera first glides to the starting shot if it isn't there."""
+        if mode not in ("loop", "ab", "ba"):
+            raise ValueError("mode is loop, ab or ba")
+        lp = self.cfg.loop
+        if not (lp.a.set and lp.b.set):
+            raise ValueError("set loop points A and B first")
+        if self._shot(lp.a) == self._shot(lp.b):
+            raise ValueError("loop points A and B are the same shot")
+        pose = self.require_pose()
+        if self.tracking:
+            self.set_tracking(False, "loop started")
+        self.halt()  # (also an earlier loop, a joystick move or an absolute move under way)
+        self.move, self.cue = None, None
+        now = time.monotonic()
+        self.manual_at = now  # audio-follow leaves it alone
+        plan = self._loop_plan(mode)
+        self.loop = loops.LoopRunner(plan, self.lens, self.loop_follower, pose, now)
+        how = {"loop": "loop A ↔ B", "ab": "move A → B", "ba": "move B → A"}[mode]
+        self._event("loop", f"{how} started: {plan.duration:g} s per move, {lp.easing.replace('_', ' ')}"
+                            + (f", {lp.hold:g} s at each end" if mode == "loop" else "")
+                            + (f" ({self.loop_note})" if self.loop_note else ""))
+
+    def loop_stop(self) -> None:
+        """Stop the loop, slowing down over LOOP_STOP_RAMP (STOP ALL and other safety stops are at once)."""
+        if not self.loop:
+            return
+        pan, tilt, _ = self.last_command
+        self._end_loop("Stop pressed")
+        self.shaper.take_over(pan, tilt)
+        self._stop_ramp = LOOP_STOP_RAMP
+        self._manual_active, self.manual_until, self._manual_want = True, 0.0, (0, 0, 0)
+        self._send_manual(time.monotonic(), 0, 0, 0)
+
+    def _end_loop(self, why: str, level: str = "info") -> None:
+        """The loop is over (the caller sends what the camera does next)."""
+        if self.loop:
+            legs = self.loop.legs
+            self.loop = None
+            self.quiet_until = time.monotonic() + QUIET_AFTER_MOVE
+            self._event("loop", f"loop stopped: {why}" + (f" (after {legs} moves)" if legs else ""), level=level)
+
+    def _loop_tick(self, now: float) -> None:
+        runner = self.loop
+        pose = self.link.pose_now()
+        if pose is None:
+            self._end_loop("the camera's position isn't arriving", level="error")
+            self._send(0, 0, 0)
+            return
+        if (runner.phase == "hold" and now - self.link.last_motion > QUIET_AFTER_MOVE
+                and (moved := self._camera_moving(now))):
+            self._end_loop(f"camera moved by another controller ({moved})", level="warning")
+            self.manual_at = now
+            self._send(0, 0, 0)
+            return
+        steps = runner.step(now, self._pose_for_control(now, pose))
+        if runner.ended:
+            if runner.ended == "done":
+                self.loop = None
+                self.quiet_until = now + QUIET_AFTER_MOVE
+                self._event("loop", "move done")
+            else:
+                self._end_loop(runner.ended, level="warning")
+            self._send(0, 0, 0)
+            return
+        self._send(*steps)
+
+    def loop_status(self, now: float) -> dict:
+        lp = self.cfg.loop
+        return {"running": self.loop is not None, **(self.loop.status(now) if self.loop else {}),
+                "settings": lp.model_dump(), "limits": self.loop_limits(), "note": self.loop_note if self.loop else ""}
+
     # --- vision input ------------------------------------------------------------------
 
     def on_tracks(self, msg: dict) -> None:
@@ -557,6 +723,9 @@ class CameraSession:
         face, or else the person nearest the display position, becomes the target.
         """
         now = time.monotonic()
+        if self.loop:
+            self._event("audio", f"{label or f'mic {channel}'} is speaking: this camera is looping, left as it is")
+            return
         self.cue = (face, label, now + CUE_TIMEOUT, channel)
         self._event("audio", f"{label or f'mic {channel}'} is speaking: framing them")
         if preset and not slow:
@@ -721,10 +890,13 @@ class CameraSession:
             if now < self.manual_until or not self.shaper.idle:
                 return  # held, or still slowing down
             # manual control just ended: never leave the camera moving
-            self._manual_active = False
+            self._manual_active, self._stop_ramp = False, None
             self._send(0, 0, 0)
             self.controller.hold()
             self.quiet_until = now + QUIET_AFTER_MOVE
+        if self.loop:
+            self._loop_tick(now)
+            return
         pose = self.link.pose_now()
         self._check_move(now, pose)
         self._check_manual(now)
@@ -795,6 +967,8 @@ class CameraSession:
             self._event("camera", f"{m.reason}: the camera didn't get there in time", level="warning")
         self.move = None
         self.quiet_until = now + QUIET_AFTER_MOVE
+        if arrived and m.on_arrival:
+            m.on_arrival(pose)
         if m.then_track:
             self.set_tracking(True, f"{m.reason} reached (preset action: start tracking)", start_at_initial=False)
 
@@ -840,7 +1014,8 @@ class CameraSession:
         if not self.no_video:
             self.counts["watchdog_stops"] += 1
             self.no_video = True
-            self.halt()  # (the watchdog stops the camera too, at once)
+            if not self.loop:  # (a loop follows the camera's own position, not the picture)
+                self.halt()  # (the watchdog stops the camera too, at once)
             self.controller.hold()  # the camera is stopped: motion starts again from standstill
             self._event("video", "no detections arriving: camera stopped", level="error")
 
@@ -906,6 +1081,7 @@ class CameraSession:
             "camera_ok": self.link.visca_ok, "tracking": self.tracking, "state": self.state, "target": self.target_id,
             "slot": self.cfg.active_slot, "slot_names": [s.name for s in self.cfg.slots],
             "on_air": self.on_air, "on_air_manual": self.on_air_manual, "audio_follow": self.audio_follow,
+            "loop": self.loop is not None, "loop_ready": self.cfg.loop.a.set and self.cfg.loop.b.set,
             "pose": None if pose is None else {"pan": round(pose.pan, 2), "tilt": round(pose.tilt, 2),
                                                "zoom": round(pose.zoom)},
         }
@@ -938,4 +1114,5 @@ class CameraSession:
             "on_air": self.on_air, "on_air_tally": self.on_air_tally, "on_air_manual": self.on_air_manual,
             "air": round(self.air, 2), "audio_follow": self.audio_follow,
             "cue": {"label": self.cue[1], "channel": self.cue[3]} if self.cue else None,
+            "loop": self.loop_status(time.monotonic()),
         }

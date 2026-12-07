@@ -34,6 +34,26 @@ export interface AreaInView {
 
 export type TrackingState = "idle" | "no_target" | "searching" | "tracking" | "angle_fixed" | "lost" | "no_video";
 
+export interface LoopPoint { set: boolean; pan: number; tilt: number; zoom: number; preset: number }
+export interface LoopSettings {
+  a: LoopPoint; b: LoopPoint;
+  duration: number; // s per move
+  easing: import("./easing").Easing;
+  ease: number; // 0.1..0.8
+  hold: number; // s at each end
+  zoom: boolean;
+}
+/** The loop between two shots (engine: control/loop.py); the fields after `running` only while it runs. */
+export interface LoopStatus {
+  running: boolean;
+  phase?: "lead" | "move" | "settle" | "hold" | "done";
+  from?: "a" | "b" | "here"; to?: "a" | "b";
+  progress?: number; length?: number; hold_left?: number; legs?: number; mode?: "loop" | "ab" | "ba";
+  settings: LoopSettings;
+  limits: { fastest: number | null; slowest_smooth: number | null };
+  note: string;
+}
+
 export interface CameraStatus {
   id: string;
   name: string;
@@ -79,6 +99,7 @@ export interface CameraStatus {
   air: number; // 0..1 blend towards the on-air motion
   audio_follow: boolean;
   cue: { label: string; channel: number } | null;
+  loop?: LoopStatus;
 }
 
 export interface VmixState {
