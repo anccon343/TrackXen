@@ -66,7 +66,7 @@ class FakeCamera(asyncio.DatagramProtocol):
                  freed_rate: float = 50.0, command_delay: float = 0.0, plain: bool = False,
                  pan_units: float = UNITS_PER_DEGREE, tilt_units: float = UNITS_PER_DEGREE,
                  pan_table: list[float] | None = None, tilt_table: list[float] | None = None,
-                 zoom_max: float = ZOOM_MAX):
+                 zoom_max: float = ZOOM_MAX, inquiry_delay: float = 0.0):
         self.state = CameraState()
         self.freed_target, self.camera_id, self.freed_rate = freed_target, camera_id, freed_rate
         self.command_delay = command_delay
@@ -74,6 +74,8 @@ class FakeCamera(asyncio.DatagramProtocol):
         self.pan_units, self.tilt_units = pan_units, tilt_units
         self.zoom_max = zoom_max  # the zoom position at full tele (a PTZOptics G2 20X stops at 15070)
         self.pan_table, self.tilt_table = pan_table or SPEED_TABLE, tilt_table or SPEED_TABLE
+        # s an inquiry takes to answer, like a BirdDog P400's 40-90 ms: the position is read halfway through
+        self.inquiry_delay = inquiry_delay
         self.transport: asyncio.DatagramTransport | None = None
         self.received: list[bytes] = []
         self.history: deque[tuple[float, float, float, float]] = deque(maxlen=4000)  # t, pan, tilt, zoom
@@ -139,23 +141,16 @@ class FakeCamera(asyncio.DatagramProtocol):
         return table[max(1, min(len(table), step)) - 1]
 
     def _handle(self, msg: bytes, addr, seq: int) -> None:
-        s = self.state
         ack = b"\x90\x41\xff"
         if msg[1:4] in (b"\x01\x06\x01", b"\x01\x06\x02") and (msg[4] > len(self.pan_table) or msg[5] > len(self.tilt_table)):
             self._reply(addr, visca.PT_REPLY, b"\x90\x60\x02\xff", seq)  # speed beyond this camera's range
             return
-        if msg[1] == 0x09:  # inquiry
-            if msg[2:4] == b"\x06\x12":
-                data = (visca.to_nibbles(round(s.pan * self.pan_units))
-                        + visca.to_nibbles(round(s.tilt * self.tilt_units)))
-            elif msg[2:4] == b"\x04\x47":
-                data = visca.to_nibbles(round(s.zoom))
-            elif msg[2:4] == b"\x04\x00":
-                data = b"\x02"
-            else:
-                self._reply(addr, visca.PT_REPLY, b"\x90\x60\x02\xff", seq)
-                return
-            self._reply(addr, visca.PT_REPLY, b"\x90\x50" + data + b"\xff", seq)
+        if msg[1] == 0x09 and self.inquiry_delay > 0:  # read halfway, answer at the end
+            later = asyncio.get_running_loop().call_later
+            later(self.inquiry_delay / 2, lambda: self._answer(msg, addr, seq, self.inquiry_delay / 2))
+            return
+        if msg[1] == 0x09:
+            self._answer(msg, addr, seq)
             return
 
         self._reply(addr, visca.PT_REPLY, ack, seq)
@@ -163,6 +158,24 @@ class FakeCamera(asyncio.DatagramProtocol):
             asyncio.get_running_loop().call_later(self.command_delay, self._execute, msg, addr, seq)
         else:
             self._execute(msg, addr, seq)
+
+    def _answer(self, msg: bytes, addr, seq: int, after: float = 0.0) -> None:
+        """Answer an inquiry, with what the camera has now (sent `after` s later)."""
+        s = self.state
+        if msg[2:4] == b"\x06\x12":
+            data = (visca.to_nibbles(round(s.pan * self.pan_units))
+                    + visca.to_nibbles(round(s.tilt * self.tilt_units)))
+        elif msg[2:4] == b"\x04\x47":
+            data = visca.to_nibbles(round(s.zoom))
+        elif msg[2:4] == b"\x04\x00":
+            data = b"\x02"
+        else:
+            data = None
+        reply = b"\x90\x60\x02\xff" if data is None else b"\x90\x50" + data + b"\xff"
+        if after > 0:
+            asyncio.get_running_loop().call_later(after, self._reply, addr, visca.PT_REPLY, reply, seq)
+        else:
+            self._reply(addr, visca.PT_REPLY, reply, seq)
 
     def _execute(self, msg: bytes, addr, seq: int) -> None:
         s = self.state

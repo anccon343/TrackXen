@@ -147,10 +147,10 @@ def slowest_smooth(a: Shot, b: Shot, speeds: SpeedTable) -> float | None:
 
 def _pick_step(table: list[float], wanted: float, current: int, stop_below: float) -> int:
     """The signed speed step for `wanted` (units/s), keeping `current` until a neighbour is clearly better."""
-    speed = abs(wanted)
+    speed, first = abs(wanted), SpeedTable.slowest(table) - 1
     if speed < stop_below:
         return 0
-    best = min(range(len(table)), key=lambda i: abs(math.log(table[i] / speed)))
+    best = min(range(first, len(table)), key=lambda i: abs(math.log(table[i] / speed)))
     step = (best + 1) * (1 if wanted > 0 else -1)
     if current and step != current and current * step > 0:
         now = table[abs(current) - 1]
@@ -208,14 +208,15 @@ class Follower:
         """One axis's step. Below the slowest step, keep creeping at it until CREEP_AHEAD past a moving path (in
         the axis's units: degrees, or `near` x CREEP_AHEAD / ARRIVED_DEG for the zoom); at the end of the path,
         creep at it while further than `near` x 0.6 away (a correction too small for the slowest step)."""
-        step = _pick_step(table, wanted, current, table[0] * 0.5)
+        slowest = SpeedTable.slowest(table)  # (a dead step 1 would creep nowhere)
+        step = _pick_step(table, wanted, current, table[slowest - 1] * 0.5)
         if step:
             return step
         ahead_limit = CREEP_AHEAD * near / ARRIVED_DEG
-        if abs(current) == 1 and path_speed * current > 0 and behind * (1 if current > 0 else -1) > -ahead_limit:
+        if abs(current) == slowest and path_speed * current > 0 and behind * (1 if current > 0 else -1) > -ahead_limit:
             return current
         if path_speed == 0 and abs(behind) > near * 0.6:
-            return 1 if behind > 0 else -1
+            return slowest if behind > 0 else -slowest
         return 0
 
     def _learn(self, now: float, zoom: float) -> None:

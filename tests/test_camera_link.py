@@ -763,3 +763,58 @@ def test_start_learns_the_cameras_address_for_freed():
             cam.stop()
 
     asyncio.run(run())
+
+
+def test_polled_positions_are_dated_halfway_through_the_inquiry_and_the_rtt_is_measured():
+    class Observed(Counters):
+        def __init__(self):
+            super().__init__()
+            self.values: dict[str, list[float]] = {}
+
+        def observe(self, name, value):
+            self.values.setdefault(name, []).append(value)
+
+    async def run():
+        cam = FakeCamera(inquiry_delay=0.06)
+        port = await cam.start(port=0)
+        counters = Observed()
+        link = CameraLink("cam1", CameraLinkConfig(host="127.0.0.1", visca_port=port, poll_hz=10), counters=counters)
+        try:
+            await link.start()
+            cam.state.pan_rate = 10.0  # turning at 10 deg/s
+            assert await wait_for(lambda: len(link.history) >= 5)
+            for pose in list(link.history)[-3:]:
+                camera_pan = cam.pose_at(pose.t)[0]
+                assert abs(pose.pan - camera_pan) < 0.15  # (dated at the answer, it would be 0.3 deg behind)
+            rtts = counters.values["cam1.visca_rtt_ms"]
+            assert all(55 < r < 150 for r in rtts)
+            assert counters.counts["cam1.position_polls"] <= 12  # 10 a second, not more
+        finally:
+            cam.state.pan_rate = 0.0
+            await link.close()
+            cam.stop()
+
+    asyncio.run(run())
+
+
+def test_the_zoom_is_asked_only_now_and_then_while_it_rests():
+    async def run():
+        cam = FakeCamera()
+        port = await cam.start(port=0)
+        link = CameraLink("cam1", CameraLinkConfig(host="127.0.0.1", visca_port=port, poll_hz=20), counters=Counters())
+        try:
+            await link.start()
+            await asyncio.sleep(1.05)
+            inquiries = [m for m in cam.received if m[1] == 0x09]
+            pan_tilt = sum(1 for m in inquiries if m[2:4] == b"\x06\x12")
+            zoom = sum(1 for m in inquiries if m[2:4] == b"\x04\x47")
+            assert pan_tilt >= 15 and 1 <= zoom <= 4
+            cam.state.zoom_rate = 2000.0  # someone else zooms: it is asked at every poll until it rests
+            await asyncio.sleep(0.6)
+            assert await wait_for(lambda: link.pose_now() and link.pose_now().zoom > 0)
+        finally:
+            cam.state.zoom_rate = 0.0
+            await link.close()
+            cam.stop()
+
+    asyncio.run(run())

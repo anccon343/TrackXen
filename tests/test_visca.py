@@ -231,3 +231,65 @@ def test_a_tcp_connection_the_camera_closed_is_closed_here_too():
         server.close()
 
     asyncio.run(run())
+
+
+def test_a_command_goes_out_while_a_slow_inquiry_waits_and_the_rtt_is_the_inquirys_own():
+    """Sony VISCA over IP numbers its requests: a drive command doesn't wait behind a position inquiry (a P400
+    takes 40-90 ms to answer one), and the inquiry's round trip is measured to its own answer."""
+    async def run():
+        cam = FakeCamera(inquiry_delay=0.08)
+        port = await cam.start(port=0)
+        try:
+            async with visca.ViscaClient("127.0.0.1", port) as client:
+                asking = asyncio.create_task(client.pan_tilt_position())
+                await asyncio.sleep(0.01)
+                t0 = time.perf_counter()
+                await client.command(visca.pan_tilt_drive(5, 1, visca.PanDir.RIGHT, visca.TiltDir.STOP))
+                assert time.perf_counter() - t0 < 0.04  # not after the inquiry's answer
+                assert not asking.done()
+                pan, tilt = await asking  # (read halfway through: the drive had just started)
+                assert 0 <= pan < UNITS_PER_DEGREE and tilt == 0
+                assert 0.07 < client.last_rtt < 0.2
+                assert client.numbered is True
+                await client.command(visca.pan_tilt_stop())
+        finally:
+            cam.stop()
+
+    asyncio.run(run())
+
+
+def test_a_late_answer_to_an_inquiry_that_timed_out_is_not_taken_for_the_next_one():
+    async def run():
+        cam = FakeCamera()
+        port = await cam.start(port=0)
+        try:
+            async with visca.ViscaClient("127.0.0.1", port, timeout=0.05) as client:
+                assert await client.pan_tilt_position() == (0, 0)  # (learns that answers carry the number)
+                cam.inquiry_delay = 0.12
+                with pytest.raises(visca.ViscaError):
+                    await client.pan_tilt_position()
+                cam.state.zoom = 1234.0
+                client.timeout = 0.5
+                # the timed-out answer arrives while the zoom inquiry waits for its own (also 0.12 s)
+                assert await client.zoom_position() == 1234  # (the pan/tilt answer would not decode as zoom)
+        finally:
+            cam.stop()
+
+    asyncio.run(run())
+
+
+def test_plain_visca_keeps_one_request_at_a_time():
+    async def run():
+        cam = FakeCamera(plain=True, inquiry_delay=0.06)
+        port = await cam.start(port=0)
+        try:
+            async with visca.ViscaClient("127.0.0.1", port, use_header=False) as client:
+                asking = asyncio.create_task(client.pan_tilt_position())
+                await asyncio.sleep(0.01)
+                await client.command(visca.pan_tilt_stop())
+                assert asking.done()  # the command waited for the inquiry
+                assert await asking == (0, 0)
+        finally:
+            cam.stop()
+
+    asyncio.run(run())

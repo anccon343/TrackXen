@@ -537,3 +537,27 @@ def test_a_camera_that_eased_to_a_stop_just_past_a_walker_who_stopped_does_not_t
                                       start_zoom_hfov=50.0)
     assert any(c[1] > 0 for c in commands) and all(c[1] >= 0 for c in commands)  # never back against the walk
     assert abs(errors[-1][1]) < Framing().dead_zone_x * W and all(c[1] == 0 for c in commands[-100:])
+
+
+def test_dithering_between_two_steps_far_apart_averages_the_wanted_speed():
+    from trackxen.control.controller import DITHER_HOLD, Controller
+    from trackxen.core.camera_models import P400_PAN_SPEEDS
+
+    c = Controller()
+    table = P400_PAN_SPEEDS  # steps 2 and 3: 1.27 and 2.26 deg/s, the P400 at tele
+    now, dt, moved, changes = 0.0, 0.02, 0.0, 0
+    c._step[0] = 2
+    for _ in range(int(4.0 / dt)):
+        step = c._dither(0, table, 1.7, 2, now, dt)
+        changes += step != c._step[0]
+        c._step[0] = step
+        moved += table[step - 1] * dt
+        now += dt
+    assert moved / 4.0 == pytest.approx(1.7, rel=0.05)
+    assert 4 <= changes <= 4.0 / DITHER_HOLD  # alternates, at most every DITHER_HOLD s
+    # the other way, too
+    c._step[0] = -3
+    assert c._dither(0, table, -1.7, -3, now, dt) in (-2, -3)
+    # neighbours close together (10.76 and 11.7): the hysteresis' step as it is
+    c._step[0] = 9
+    assert c._dither(0, table, 11.2, 9, now, dt) == 9

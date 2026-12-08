@@ -2,7 +2,9 @@
 
 Picking a type in Settings -> Cameras (or adding a camera by its IP address) fills these in; every
 value can still be changed per camera. Values marked `estimate` come from the data sheet and are
-measured on the real camera with the lab tools: speeds, units per degree and zoom range with
+measured on the real camera; `measured` says where measured values come from. Speeds and the video delay
+are measured on each camera from Settings -> Cameras (control/calibrate.py), or with the lab tools: speeds,
+units per degree and zoom range with
 tools/visca_probe.py, the field of view by zoom and the video delay with tools/lens_probe.py
 (network cameras) or tools/stream_probe.py.
 """
@@ -32,10 +34,19 @@ _G2 = {
              "(1080p30 where the mains are 60 Hz), 4 Mbps CBR, I-frame interval 25 (30): at 12 Mbps the camera "
              "falls seconds behind.",
     "visca_transport": "udp", "visca_port": 1259, "freed": False, "video": "stream",
-    "stream_path": "/1", "stream_transport": "tcp",
+    "stream_path": "/1", "stream_transport": "tcp", "poll_hz": 20.0,
     "units_per_degree": 14.4, "tilt_units_per_degree": None,  # (tilt: the same 14.4)
     "video_delay": 0.10,  # 4 Mbps CBR: ~0.1 s from the position readback moving to the picture moving
 }
+
+# BirdDog P400, measured on one camera (firmware 21.05.191) on 2026-12: degrees per second for each VISCA speed
+# step, the same at every zoom. Step 1 hardly moves (dead). The tilt's top steps are nearly alike. Another P400 of
+# the same type turned 0.39x as fast: each camera is calibrated (Settings -> Cameras -> Calibrate speeds).
+# Video delay over NDI: 205 ms median (position readback moving -> picture moving).
+P400_PAN_SPEEDS = [0.05, 1.27, 2.26, 3.96, 5.41, 6.39, 7.84, 9.31, 10.76, 11.7, 13.41, 14.9, 15.86, 17.4, 18.82,
+                   19.72, 21.34, 22.78, 24.44, 25.33, 26.98, 28.35, 29.23, 30.89]
+P400_TILT_SPEEDS = [0.08, 0.97, 2.55, 3.6, 4.63, 5.69, 7.07, 8.13, 9.36, 10.35, 11.81, 12.85, 13.93, 14.96, 16.41,
+                    17.6, 18.7, 19.75, 21.17, 22.04, 22.15, 22.3, 22.46]
 
 MODELS: dict[str, dict] = {
     "birddog_p400": {
@@ -43,10 +54,15 @@ MODELS: dict[str, dict] = {
         "about": "NDI video, FreeD positions, Sony VISCA over IP (UDP 52381).",
         "visca_transport": "sony", "visca_port": 52381, "freed": True, "video": "ndi",
         "units_per_degree": 16.0, "tilt_units_per_degree": None,
-        "pan_speeds": list(DEFAULT_PAN_SPEEDS), "tilt_speeds": list(DEFAULT_TILT_SPEEDS),
+        "pan_speeds": list(P400_PAN_SPEEDS), "tilt_speeds": list(P400_TILT_SPEEDS),
         "lens": {"hfov_wide": 60.0, "hfov_tele": 3.2, "zoom_max": 16384.0},
-        "video_delay": 0.08,
-        "estimate": ["units_per_degree", "pan_speeds", "tilt_speeds", "video_delay"],
+        "video_delay": 0.20,
+        # without FreeD (its firmware 21.05.191 has none) the position is asked 10 times a second: back-to-back
+        # inquiries slowed its answers from 39 to 83 ms (measured)
+        "poll_hz": 10.0,
+        "estimate": ["units_per_degree"],
+        "measured": "Speeds and video delay measured on one P400 (firmware 21.05.191). Cameras of the same type "
+                    "can differ by up to 2.5x: use Calibrate speeds and Measure video delay on each camera.",
     },
     "ptzoptics_g2": {  # (the key from before the 12X had its own type: saved settings keep working)
         **_G2,

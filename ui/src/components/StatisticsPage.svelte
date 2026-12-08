@@ -48,7 +48,7 @@
           <th title="Frames NDI reports as dropped since the last Reset (network streams: damaged frames)">Source dropped</th>
           <th title="Frames that arrived while the detector was still busy">Detector skipped</th>
           <th>Detections</th><th>Detect time p50 / p95</th><th title="Frame arrival to detection result">Frame → result</th>
-          <th title="VISCA command to camera acknowledgement">VISCA round trip</th><th>VISCA errors</th>
+          <th title="Position question over VISCA to its own answer (cameras without FreeD), p50 / max; then a command's acknowledgement, p50">VISCA round trip</th><th>VISCA errors</th>
           <th title="FreeD packets, or (cameras without FreeD) position questions over VISCA">Position</th>
           <th>Targets lost</th><th>Re-found</th><th>Watchdog stops</th>
         </tr>
@@ -66,7 +66,7 @@
             <td>{fmt(k("detections_per_s"))}/s</td>
             <td>{fmt(k("detect_ms_p50"))} / {fmt(k("detect_ms_p95"))} ms</td>
             <td>{fmt(k("pipeline_ms_p50"))} / {fmt(k("pipeline_ms_p95"))} ms</td>
-            <td>{fmt(k("visca_rtt_ms_p50"), 2)} / {fmt(k("visca_rtt_ms_max"), 2)} ms</td>
+            <td>{k("visca_rtt_ms_p50") !== undefined ? `${fmt(k("visca_rtt_ms_p50"), 1)} / ${fmt(k("visca_rtt_ms_max"), 1)} ms, ` : ""}ack {fmt(k("visca_ack_ms_p50"), 2)} ms</td>
             <td>{fmt(k("visca_errors_per_s") ?? 0)}/s</td>
             <td>{(k("freed_packets_per_s") ?? 0) > 0 || !(k("position_polls_per_s") ?? 0)
               ? `FreeD ${fmt(k("freed_packets_per_s"), 0)}/s, ${fmt(c.freed_age * 1000, 0)} ms old`

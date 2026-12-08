@@ -14,7 +14,9 @@ from __future__ import annotations
 import asyncio
 import enum
 import struct
-from dataclasses import dataclass
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 VISCA_PORT = 52381
 PLAIN_UDP_PORT = 1259  # PTZOptics' plain VISCA over UDP
@@ -265,10 +267,26 @@ class _Protocol(asyncio.DatagramProtocol):
         self.client._on_error(exc)
 
 
-class ViscaClient:
-    """Async VISCA-over-IP client that keeps one request in flight at a time.
+@dataclass
+class _Waiting:
+    """A request waiting for its answer: its sequence number (Sony header; None for plain VISCA), which replies
+    it takes, and the replies routed to it with the time each arrived (time.perf_counter())."""
+    seq: int | None
+    accept: Callable[[Reply], bool]
+    replies: asyncio.Queue = field(default_factory=asyncio.Queue)
 
-    `use_header=False` sends bare VISCA, for cameras that don't use the IP header.
+
+class ViscaClient:
+    """Async VISCA-over-IP client.
+
+    Commands go out one at a time, and so do inquiries. With the Sony header (`use_header`) every request has its
+    own sequence number and the camera answers with the same number, so a command can go out while an inquiry is
+    still waiting for its answer: a BirdDog P400 takes 40-90 ms to answer a position inquiry (measured), and a
+    drive command waiting behind it would reach the camera that much later. Plain VISCA (`use_header=False`) has
+    no numbers: there, one request at a time, matched to its reply by kind and socket.
+
+    `last_rtt` is the last inquiry's round trip (s): from sending it to its own answer arriving (by sequence
+    number with the header). `last_sent` and `last_answered` are those two moments (time.perf_counter()).
     """
 
     def __init__(self, host: str, port: int = VISCA_PORT, timeout: float = 1.0,
@@ -276,10 +294,18 @@ class ViscaClient:
         self.host, self.port, self.timeout, self.use_header = host, port, timeout, use_header
         self._transport: asyncio.DatagramTransport | None = None
         self._remote: tuple[str, int] | None = None
-        self._replies: asyncio.Queue[Reply] = asyncio.Queue()
         self._control = asyncio.Event()
-        self._lock = asyncio.Lock()
+        self._command_lock = asyncio.Lock()
+        self._inquiry_lock = asyncio.Lock() if use_header else self._command_lock
+        self._waiting: dict[str, _Waiting] = {}  # "command" / "inquiry" -> the request waiting for its answer
+        self._sent_last = ""  # which of the two went out last (a socket-0 error without a known number answers it)
         self._seq = 0
+        # Does the camera answer with the request's sequence number? Learned from its first answer that does: from
+        # then on a reply with another number is a late one (to a request that timed out) and is skipped. Until then,
+        # and for a camera that numbers its replies otherwise, they are matched by kind and socket.
+        self.numbered: bool | None = None
+        self.last_rtt: float | None = None
+        self.last_sent = self.last_answered = 0.0
         self.last_error: Exception | None = None
         self._closed = False  # close() was called, perhaps while connect() was still waiting
 
@@ -325,31 +351,38 @@ class ViscaClient:
             return False
 
     # Which reply belongs to which request: an earlier command's completion (y0 5Z FF, socket Z = 1 or 2) can
-    # arrive after the next request was sent. Plain VISCA has no sequence numbers, so replies are told apart
-    # the way VISCA defines them: a command is answered by an ACK on its socket (then a completion on that
-    # socket) or refused with an error on socket 0 (syntax error, buffer full), an inquiry by data on socket 0
-    # (y0 50 ... FF). Anything else is a late reply and skipped, also an error on socket 1 or 2 (cancelled,
-    # not executable): that is about a command the camera had already ACKed.
+    # arrive after the next request was sent. With the Sony header the sequence number tells (see `numbered`).
+    # Without it, replies are told apart the way VISCA defines them: a command is answered by an ACK on its socket
+    # (then a completion on that socket) or refused with an error on socket 0 (syntax error, buffer full), an
+    # inquiry by data on socket 0 (y0 50 ... FF). Anything else is a late reply and skipped, also an error on
+    # socket 1 or 2 (cancelled, not executable): that is about a command the camera had already ACKed.
 
     async def command(self, msg: bytes, wait_completion: bool = False) -> Reply:
         """Send a command and wait for its ACK (and completion if asked)."""
-        async with self._lock:
-            self._drain()
-            self._send(PT_COMMAND, msg)
-            reply = await self._next_reply(lambda r: r.kind is ReplyKind.ACK or (r.kind is ReplyKind.ERROR and r.socket == 0))
-            if reply.kind is ReplyKind.ACK and wait_completion:
-                socket = reply.socket
-                reply = await self._next_reply(lambda r: r.socket == socket and r.kind is not ReplyKind.ACK,
-                                               timeout=max(self.timeout, 30.0))
+        async with self._command_lock:
+            waiting = self._start("command", PT_COMMAND, msg,
+                                  lambda r: r.kind is ReplyKind.ACK or (r.kind is ReplyKind.ERROR and r.socket == 0))
+            try:
+                reply, _ = await self._answer(waiting)
+                if reply.kind is ReplyKind.ACK and wait_completion:
+                    socket = reply.socket
+                    waiting.accept = lambda r: r.socket == socket and r.kind is not ReplyKind.ACK
+                    reply, _ = await self._answer(waiting, timeout=max(self.timeout, 30.0))
+            finally:
+                self._waiting.pop("command", None)
             if reply.kind is ReplyKind.ERROR:
                 raise ViscaError(f"{msg.hex(' ')}: {reply.error_text}")
             return reply
 
     async def inquiry(self, msg: bytes) -> bytes:
-        async with self._lock:
-            self._drain()
-            self._send(PT_INQUIRY, msg)
-            reply = await self._next_reply(lambda r: r.socket == 0 and r.kind is not ReplyKind.ACK)
+        async with self._inquiry_lock:
+            waiting = self._start("inquiry", PT_INQUIRY, msg, lambda r: r.socket == 0 and r.kind is not ReplyKind.ACK)
+            sent = self.last_sent = time.perf_counter()
+            try:
+                reply, arrived = await self._answer(waiting)
+            finally:
+                self._waiting.pop("inquiry", None)
+            self.last_answered, self.last_rtt = arrived, arrived - sent
             if reply.kind is ReplyKind.ERROR:
                 raise ViscaError(f"{msg.hex(' ')}: {reply.error_text}")
             return reply.data
@@ -365,6 +398,18 @@ class ViscaClient:
         await self.command(pan_tilt_stop())
         await self.command(zoom_stop())
 
+    def _start(self, kind: str, payload_type: int, msg: bytes, accept: Callable[[Reply], bool]) -> _Waiting:
+        """Send a request; from now on its replies are routed to the returned waiter."""
+        seq = self._seq + 1 if self.use_header else None
+        waiting = self._waiting[kind] = _Waiting(seq, accept)
+        try:
+            self._send(payload_type, msg)
+        except BaseException:
+            self._waiting.pop(kind, None)
+            raise
+        self._sent_last = kind
+        return waiting
+
     def _send(self, payload_type: int, msg: bytes) -> None:
         if not self._transport:
             raise ViscaError("not connected")
@@ -374,27 +419,49 @@ class ViscaClient:
         else:
             self._transport.sendto(msg, self._remote)
 
-    async def _next_reply(self, accept=lambda reply: True, timeout: float | None = None) -> Reply:
-        """The next reply `accept` takes; others (late replies to earlier requests) are skipped."""
+    async def _answer(self, waiting: _Waiting, timeout: float | None = None) -> tuple[Reply, float]:
+        """The next reply `waiting` takes, with the time it arrived; others (late replies) are skipped."""
         deadline = asyncio.get_running_loop().time() + (timeout or self.timeout)
         while True:
             left = deadline - asyncio.get_running_loop().time()
             try:
-                reply = await asyncio.wait_for(self._replies.get(), max(0.0, left))
+                reply, arrived = await asyncio.wait_for(waiting.replies.get(), max(0.0, left))
             except TimeoutError:
                 raise ViscaError(f"no reply from {self.host}:{self.port}") from None
-            if accept(reply):
-                return reply
+            if waiting.accept(reply):
+                return reply, arrived
 
-    def _drain(self) -> None:
-        while not self._replies.empty():
-            self._replies.get_nowait()
+    def _route(self, reply: Reply, seq: int | None, arrived: float) -> None:
+        """Hand a reply to the request it answers."""
+        waiting = list(self._waiting.values())
+        if seq is not None and waiting:
+            mine = [w for w in waiting if w.seq == seq]
+            if mine:
+                self.numbered = True
+                mine[0].replies.put_nowait((reply, arrived))
+                return
+            if self.numbered:
+                return  # an answer to an earlier request (one that timed out): not this one's
+        if len(waiting) <= 1:
+            for w in waiting:
+                w.replies.put_nowait((reply, arrived))
+            return
+        # a command and an inquiry both waiting, and no number to tell: by what the reply is
+        if reply.kind is ReplyKind.ACK or reply.socket != 0:
+            kind = "command"
+        elif reply.kind is ReplyKind.COMPLETION:
+            kind = "inquiry"
+        else:  # an error on socket 0 answers either: most likely the one sent last
+            kind = self._sent_last
+        if kind in self._waiting:
+            self._waiting[kind].replies.put_nowait((reply, arrived))
 
     def _on_packet(self, data: bytes) -> None:
-        payload = data
+        arrived = time.perf_counter()
+        payload, seq = data, None
         if self.use_header:
             try:
-                payload_type, _, payload = unframe(data)
+                payload_type, seq, payload = unframe(data)
             except ValueError:
                 return
             if payload_type == PT_CONTROL_REPLY:
@@ -402,9 +469,10 @@ class ViscaClient:
                 return
         for msg in split_messages(payload):
             try:
-                self._replies.put_nowait(parse_reply(msg))
+                reply = parse_reply(msg)
             except ValueError:
-                pass
+                continue
+            self._route(reply, seq, arrived)
 
     def _on_error(self, exc: Exception) -> None:
         self.last_error = exc

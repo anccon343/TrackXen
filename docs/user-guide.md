@@ -15,8 +15,9 @@ says so: press it again.
 - Run the setup program `TrackXen-Setup-0.1.0.exe`. Windows may say "Windows protected your PC"
   (the program isn't signed): **More info** → **Run anyway**. Choose **Install for all users** (needs
   an administrator; also lets tablets and the cameras' FreeD position data through the Windows
-  Firewall, on private networks) or **only for me** (no administrator; Windows then asks about the
-  firewall on the first start: allow private networks).
+  Firewall, on every network profile: Private, Domain and Public, as a camera network is often taken for
+  a public one) or **only for me** (no administrator; Windows then asks about the firewall on the first
+  start: allow both private and public networks).
 - An NVIDIA RTX card is recommended; without one TrackXen runs on the processor and can only follow
   people slowly.
 - TrackXen starts in the background (a red triangle in the notification area, near the clock) and
@@ -66,7 +67,28 @@ because of too many checks from one network (about 60 an hour without a token).
 3. **vMix and the mixer** (optional, see section 6).
 
 For exact positions, set each P400's FreeD output (BirdUI → CamControl → FreeD) to this PC's
-address; Settings → Cameras shows which port each camera uses.
+address; Settings → Cameras shows which port each camera uses. A P400 with firmware 21.05.191 has no
+FreeD setting (newer firmware has): TrackXen then asks its position over VISCA 10 times a second. That
+works, but each position is 40-90 ms old when it arrives (TrackXen dates it and moves it on to now).
+
+### Measuring each camera (Settings → Cameras)
+
+Two cameras of the same type can differ a lot: of two P400s, one turned 0.39 times as fast as the other
+at every speed step. The P400's starting values were measured on one camera (firmware 21.05.191): its
+speeds and a video delay of 0.20 s over NDI. Measure each camera once, with nobody in front of it:
+
+- **Calibrate speeds**: the camera turns to its left (pan −75°), drives right at every speed step, then
+  tilts up from −10°, and comes back where it was. A few minutes. **Quick speed check** measures pan
+  steps 8, 16 and 24 and tilt steps 8 and 20 and scales the table by them: about half a minute.
+- **Measure video delay**: the camera pans to and fro six times; TrackXen compares when the camera
+  started moving with when the picture did. Point it at a scene with detail first, not a plain wall. It
+  is refused when the six runs disagree by more than 50 ms.
+- **Use these values**, then **Save**. Until then the camera keeps its old values.
+- Both run on the camera as it was last saved, turn tracking off for it, and refuse a camera that is on
+  air unless you confirm. STOP ALL ends a measurement at once (the camera then stays where it stopped).
+- **Test camera** shows how fast the camera answers a position question (VISCA), and for an NDI camera
+  the picture size, frame rate, the gaps between frames (p50, p99, max) and missing frames, at full
+  and at low NDI bandwidth (about 15 seconds).
 
 A camera can also come in through an **HDMI/SDI capture card** instead of NDI: Settings → Cameras →
 "Video from: HDMI / SDI capture card" and its device number. It is still controlled over the network.
@@ -416,7 +438,8 @@ PIN it stays signed in. The TrackXen PC itself never asks, unless you tick **Ask
 | "No video" on a camera | NDI on in the camera? Same network? Settings → Cameras → Find devices |
 | The camera doesn't move | Is the camera's address right? Statistics → VISCA errors. Is Auto tracking on? |
 | Problem light "camera not answering VISCA" | Is the camera on and on the network, and its address and VISCA port right? TrackXen keeps trying; the light goes off once it answers |
-| Problem light "FreeD position data not arriving" | As for "Position shows VISCA" below; tracking still works on VISCA positions |
+| Problem light "FreeD position data not arriving" | As for "Position shows VISCA" below; tracking still works on VISCA positions (40-90 ms old: less exact on fast moves). A P400 with firmware 21.05.191 has no FreeD at all: newer firmware has |
+| The camera lags or overshoots after a new camera or firmware | Settings → Cameras: Calibrate speeds and Measure video delay on that camera, Use these values, Save |
 | Problem light "vMix ... not connected" or "mixer ... not connected" | Is vMix running, or the mixer on? Settings → vMix & mixer: the address |
 | "The settings were changed on another device" | The page has loaded the current settings: make your changes again and Apply |
 | "No video", and the log says "NDI name ... matches several sources" | Settings → Cameras: choose the camera's full NDI name from the list |
@@ -429,5 +452,5 @@ PIN it stays signed in. The TrackXen PC itself never asks, unless you tick **Ask
 | A tight shot on a G2 moves in small stop-and-go steps | The G2's slowest speed (section 4, camera tips): zoom out a little, or raise Smoothness |
 | Tracking stops after someone used the joystick | Guided setup page 3, Picking the target: "Resume after a manual move" |
 | Everything slow | Settings → Performance → Light, or run the hardware test |
-| Tablets can't open the page | Windows Firewall: allow TrackXen on private networks (or install for all users) |
+| Tablets can't open the page | Windows Firewall: allow TrackXen on private and public networks (or install for all users: that allows every network profile) |
 | Statistics → Position shows "VISCA" for a P400 (no FreeD arrives) | The camera's FreeD output must go to this PC's address and the port in Settings → Cameras; Windows Firewall: allow TrackXen on private networks (or install for all users) |

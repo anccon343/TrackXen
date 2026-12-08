@@ -5,6 +5,7 @@
   import { cameraTypes, describeTest, VISCA_CONNECTIONS } from "../lib/cameraTypes.svelte";
   import Field from "../ui/Field.svelte";
   import Toggle from "../ui/Toggle.svelte";
+  import CameraCalibration from "./CameraCalibration.svelte";
 
   // Cameras: the type (BirdDog P400, PTZOptics G2, other), where the video comes from (NDI, the camera's own
   // network stream, or a capture card) and how it is controlled (VISCA). "Find devices" lists the NDI sources
@@ -155,13 +156,17 @@
       <input type="number" min="1024" max="65535" bind:value={cam.freed_port} />
     </Field>
   {/if}
-  <Field label="Video delay (s)" range="0 - 1" help={cam.video === "stream" ? "Network streams are slower than NDI: a PTZOptics G2 at the recommended 4 Mbps about 0.1 (measured with tools/lens_probe.py delay)" : "Measured by calibration; 0.08 until then"}
+  <Field label="Video delay (s)" range="0 - 1" help={cam.video === "stream" ? "Network streams are slower than NDI: a PTZOptics G2 at the recommended 4 Mbps about 0.1. Measure video delay below measures this camera" : "From the picture moving after the camera does: Measure video delay below (a BirdDog P400 over NDI: about 0.2)"}
          changed={settings.changed((c) => c.cameras[i]?.video_delay)}>
     <input type="number" min="0" max="1" step="0.01" bind:value={cam.video_delay} />
   </Field>
+  {#if type?.measured}
+    <p class="dim small">{type.measured}</p>
+  {/if}
   {#if type?.estimate?.length}
     <p class="dim small">From the data sheet until measured on this camera (lab tools): {type.estimate.join(", ").replaceAll("_", " ")}.</p>
   {/if}
+  <CameraCalibration {cam} />
   <div class="row">
     <button onclick={() => test(i)} disabled={!cam.host || tests[i] === "running"}>{tests[i] === "running" ? "Testing…" : "Test camera"}</button>
     {#if Array.isArray(tests[i])}<div class="result">{#each tests[i] as line}<div>{line}</div>{/each}</div>{/if}

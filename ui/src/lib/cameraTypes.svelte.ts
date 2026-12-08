@@ -8,6 +8,7 @@ export interface CameraType {
   name: string;
   about: string;
   estimate: string[]; // values from the data sheet, to be measured with the lab tools
+  measured: string; // where the measured values come from (and how far other cameras of the type may differ)
   defaults: Camera;
 }
 
@@ -16,9 +17,21 @@ export interface CameraType {
 const SLOW_STREAM_FPS = 22;
 
 export interface CameraTest {
-  visca: { ok: boolean; error?: string; rtt_ms?: number; pan?: number; tilt?: number; zoom?: number } | null;
+  visca: { ok: boolean; error?: string; rtt_ms?: number; rtt_max_ms?: number; pan?: number; tilt?: number; zoom?: number } | null;
   video: { ok: boolean; error?: string; url?: string; width?: number; height?: number; codec?: string; fps?: number;
-           decode_ms?: number | null; damaged?: number } | null;
+           decode_ms?: number | null; damaged?: number; ndi?: string; highest?: NdiRun; lowest?: NdiRun } | null;
+}
+
+/** One NDI bandwidth received for a few seconds (engine: devices/ndi_in.py measure). */
+export interface NdiRun {
+  width: number; height: number; fps: number; seconds: number; frames: number; missed: number; ndi_dropped: number;
+  interval_ms: { p50: number; p99: number; max: number } | null;
+}
+
+function describeNdi(name: string, r: NdiRun): string {
+  const gaps = r.interval_ms ? `, frames every ${r.interval_ms.p50} ms (p99 ${r.interval_ms.p99}, max ${r.interval_ms.max})` : "";
+  const lost = r.missed || r.ndi_dropped ? `, ${r.missed} missing, ${r.ndi_dropped} dropped by NDI` : ", none missing";
+  return `NDI ${name}: ${r.width}×${r.height}, ${r.fps} fps${gaps}${lost} (${r.seconds} s)`;
 }
 
 export const VISCA_CONNECTIONS: Record<string, { label: string; port: number }> = {
@@ -82,9 +95,13 @@ function freePort(cams: Camera[], from: number): number {
 export function describeTest(t: CameraTest): string[] {
   const out: string[] = [];
   if (t.visca) out.push(t.visca.ok
-    ? `VISCA answers in ${t.visca.rtt_ms} ms: pan ${t.visca.pan}°, tilt ${t.visca.tilt}°, zoom ${t.visca.zoom}`
+    ? `VISCA answers a position question in ${t.visca.rtt_ms} ms (max ${t.visca.rtt_max_ms}): pan ${t.visca.pan}°, tilt ${t.visca.tilt}°, zoom ${t.visca.zoom}`
     : `VISCA: no answer (${t.visca.error})`);
-  if (t.video) out.push(t.video.ok
+  if (t.video?.ok && t.video.highest) {
+    out.push(`NDI source ${t.video.ndi}`);
+    out.push(describeNdi("full bandwidth", t.video.highest));
+    if (t.video.lowest) out.push(describeNdi("low bandwidth", t.video.lowest));
+  } else if (t.video) out.push(t.video.ok
     ? `Video: ${t.video.width}×${t.video.height} ${t.video.codec?.toUpperCase()}, ${t.video.fps} fps, decoding ${t.video.decode_ms} ms per frame` +
       (t.video.damaged ? `, ${t.video.damaged} damaged frames` : "")
     : `Video: ${t.video.error}`);

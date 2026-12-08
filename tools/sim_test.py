@@ -89,7 +89,7 @@ def main(args) -> int:
     print(f"states seen: {sorted(set(states))}; command changes: "
           f"{sum(1 for a, b in zip(commands, commands[1:]) if a != b)}")
     stats = status["stats"].get("app", {})
-    for key in ("detections_per_s", "detect_ms_p50", "pipeline_ms_p50", "visca_rtt_ms_p50", "visca_errors_per_s",
+    for key in ("detections_per_s", "detect_ms_p50", "pipeline_ms_p50", "visca_rtt_ms_p50", "visca_ack_ms_p50", "visca_errors_per_s",
                 "freed_packets_per_s"):
         print(f"  {cam['id']}.{key}: {stats.get(cam['id'] + '.' + key)}")
     print("problems:", status["problems"] or "none")

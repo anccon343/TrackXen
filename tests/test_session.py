@@ -4,7 +4,7 @@ import pytest
 
 from trackxen.control.camera import Pose
 from trackxen.core.config import CameraConfig, FaceRef
-from trackxen.core.session import ANGLE_FIXED, LOST, NO_TARGET, SEARCHING, TRACKING, CameraSession
+from trackxen.core.session import ANGLE_FIXED, LOST, NO_TARGET, POSE_AHEAD_MAX, SEARCHING, TRACKING, CameraSession
 from trackxen.core.tracking_settings import PresetLink
 
 W, H = 1920, 1080
@@ -556,8 +556,8 @@ def test_points_and_rectangles_must_be_finite():
 
 
 def test_the_control_step_uses_the_camera_position_moved_on_to_now():
-    """C4: without FreeD the newest position is a polled one, ~50 ms old when the command is worked out. It is moved
-    on with the camera's speed over the last 0.15 s (at most 0.1 s ahead); a camera at rest stays where it is."""
+    """C4: without FreeD the newest position is a polled one, 20-150 ms old when the command is worked out. It is moved
+    on with the camera's speed over the last POSE_SPEED_WINDOW s (at most POSE_AHEAD_MAX); a camera at rest stays put."""
     s, _ = new_session()
     now = time.monotonic()
     s.link.set_pose(0.0, 1.0, t=now - 0.25)
@@ -566,7 +566,7 @@ def test_the_control_step_uses_the_camera_position_moved_on_to_now():
     s.link.pose_at = lambda t: Pose(t, 1.0 + 5.0 * (t - now + 0.05), 0.5 - 2.5 * (t - now + 0.05), ZOOM)
     pose = s._pose_for_control(now, s.link.pose_now())
     assert (pose.t, pose.pan, pose.tilt, pose.zoom) == pytest.approx((now, 1.25, 0.375, ZOOM))
-    assert s._pose_for_control(now + 1.0, s.link.pose_now()).pan == pytest.approx(1.0 + 5.0 * 0.1)  # at most 0.1 s
+    assert s._pose_for_control(now + 1.0, s.link.pose_now()).pan == pytest.approx(1.0 + 5.0 * POSE_AHEAD_MAX)
     still = new_session()[0]
     p = still.link.pose_now()
     assert still._pose_for_control(p.t + 0.05, p).pan == p.pan

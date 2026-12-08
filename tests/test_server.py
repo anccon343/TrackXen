@@ -382,3 +382,17 @@ def test_the_companion_status_follows_the_pin_rule_like_the_rest_of_the_api(tmp_
     assert client.get("/api/companion").status_code == 401
     assert client.get("/api/companion", headers={"X-TrackXen-PIN": "1234"}).status_code == 200
     assert client.post("/api/command", json={"type": "stop_all"}, headers={"X-TrackXen-PIN": "1234"}).json()["ok"]
+
+
+def test_settings_that_are_changed_live_are_named_not_silently_dropped(tmp_path):
+    client, app, _ = server(tmp_path, base_url="http://127.0.0.1:8090", client=THIS_PC)
+    body = app.config.model_dump()
+    reply = client.post("/api/config", json=body).json()
+    assert reply == {"ok": True}  # nothing live changed: nothing to say
+    body["vmix"]["host"] = "10.0.0.9"
+    body["cameras"][0]["vmix_input"] = "7"
+    reply = client.post("/api/config", json=body).json()
+    assert reply["ok"] and len(reply["ignored"]) == 2
+    assert reply["ignored"][0].startswith("vmix (command {\"type\": \"connections\"")
+    assert reply["ignored"][1].startswith("cameras[cam1].vmix_input (command {\"type\": \"vmix_input\"")
+    assert "left as they are" in reply["warning"]

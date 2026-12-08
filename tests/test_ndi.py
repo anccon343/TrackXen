@@ -175,3 +175,11 @@ def test_a_partial_name_never_takes_a_longer_word_once_the_search_is_over(monkey
     time.sleep(0.4)
     receiver.start(timeout=0.2)  # the worker's next try
     assert receiver.receiver.source == "PC (CAM1)"
+
+
+def test_frame_timing_counts_the_gaps():
+    times = [i * 0.04 for i in range(10)] + [0.36 + 0.12] + [0.48 + i * 0.04 for i in range(1, 5)]
+    t = ndi_in.frame_timing(times)
+    assert t["frames"] == 15 and t["missed"] == 2  # one gap of three frames
+    assert t["interval_ms"]["p50"] == pytest.approx(40, abs=0.1) and t["interval_ms"]["max"] == pytest.approx(120, abs=0.1)
+    assert ndi_in.frame_timing([1.0])["fps"] == 0.0

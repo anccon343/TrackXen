@@ -2,11 +2,13 @@
 
 - Position comes from FreeD (every frame) with a short history, so the tracker can ask
   where the camera pointed when a video frame was captured. Without FreeD (PTZOptics G2) it
-  polls the camera over VISCA instead, `poll_hz` times a second.
+  polls the camera over VISCA instead, `poll_hz` times a second, each reading dated halfway between
+  the inquiry and its answer.
 - Speeds are kept within the camera's own range (a PTZOptics tilts at most at step 0x14).
 - Movement requests are coalesced: only the newest wanted speed is sent, and only when
   it changes, so a slow camera never builds a queue of stale commands.
-- VISCA round-trip times, errors and FreeD traffic are measured into the statistics.
+- VISCA round-trip times (position inquiry to its own answer), command acknowledgements, errors and FreeD
+  traffic are measured into the statistics.
 - A movement command that fails may still have reached the camera, so the wanted speeds are
   sent again; a position older than `POSE_MAX_AGE` is not used.
 """
@@ -24,6 +26,8 @@ from trackxen.devices import freed, udp, visca
 POSE_MAX_AGE = 2.0  # s: an older position is not the camera's position now (FreeD and inquiries both stopped)
 CLOSE_STOP_RETRY = 1.5  # s: close() sends a stop that failed again for this long, until the camera takes it
 CLOSE_STOP_GAP = 0.1  # s: ... at most this often (a busy camera refuses commands for a while: buffer full)
+ZOOM_POLL_EVERY = 0.5  # s: without FreeD the zoom is asked this often while it isn't moving...
+ZOOM_SETTLE = 1.0  # s: ...and at every position poll until this long after a zoom command of ours
 
 
 @dataclass(frozen=True)
@@ -32,6 +36,16 @@ class Pose:
     pan: float  # degrees
     tilt: float
     zoom: float  # raw lens value
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One answer to a pan/tilt position inquiry, dated halfway between asking and the answer."""
+    t: float  # monotonic time (the history's clock)
+    exact: float  # the same moment in time.perf_counter() (exact durations: calibration)
+    pan: int  # raw VISCA units, the camera's own direction
+    tilt: int
+    rtt_ms: float  # inquiry sent -> its answer arrived
 
 
 @dataclass
@@ -49,7 +63,7 @@ class CameraLinkConfig:
     pan_speed_max: int = visca.PAN_SPEED_MAX  # the camera's fastest VISCA speed step
     tilt_speed_max: int = visca.TILT_SPEED_MAX
     send_hz: float = 30.0
-    poll_hz: float = 20.0  # position inquiries per second without FreeD
+    poll_hz: float = 10.0  # position inquiries per second without FreeD (core/camera_models.py: per camera type)
 
     @property
     def tilt_units(self) -> float:
@@ -77,6 +91,9 @@ class CameraLink:
         self._closed = False
         self._wake = asyncio.Event()
         self._motion = asyncio.Lock()  # one movement command at a time, in the order they were decided
+        self._zoom = 0.0  # the last zoom read over VISCA (without FreeD)
+        self._zoom_read = self._zoom_moved = float("-inf")  # when it was read; when a zoom command last went out
+        self.polls_paused = False  # a calibration reads the position itself meanwhile (control/calibrate.py)
 
     # --- lifecycle -----------------------------------------------------------
 
@@ -190,24 +207,53 @@ class CameraLink:
         self.history.append(Pose(t, pos.pan, pos.tilt, float(pos.zoom)))
         self._count("freed_packets")
 
+    async def read_pan_tilt(self) -> Reading:
+        """Ask the camera where it points (one VISCA inquiry), and keep it in the history unless FreeD is fresher.
+
+        The reading is dated halfway between sending the inquiry and its answer arriving: the camera read its
+        position somewhere in between (a P400 answers in 40-90 ms, measured: a reading dated at its arrival was
+        that much late). Only one inquiry is out at a time (ViscaClient): stacked inquiries slow the camera's
+        answers down further (83 ms back to back against 39 ms with 100 ms between them, measured)."""
+        pan, tilt = await self.visca.pan_tilt_position()
+        sent, answered = self.visca.last_sent, self.visca.last_answered
+        mid = (sent + answered) / 2
+        t = time.monotonic() - (time.perf_counter() - mid)  # (the history's clock)
+        self._answered()
+        if self.counters:
+            self.counters.observe(f"{self.name}.visca_rtt_ms", (answered - sent) * 1000)
+        reading = Reading(t, mid, pan, tilt, (answered - sent) * 1000)
+        if self.last_freed < t - 0.5 and (not self.history or t > self.history[-1].t):  # (time order kept)
+            # (the same frame as absolute moves, so the same signs)
+            self.history.append(Pose(t, pan / self.cfg.units_per_degree * self.cfg.pan_sign,
+                                     tilt / self.cfg.tilt_units * self.cfg.tilt_sign, self._zoom))
+            self._count("position_polls")
+        return reading
+
+    async def read_zoom(self) -> float:
+        zoom = float(await self.visca.zoom_position())
+        self._zoom_read = time.monotonic()
+        if zoom != self._zoom:  # moving (also moved by someone else): read at every poll until it rests
+            self._zoom_moved = self._zoom_read
+        self._zoom = zoom
+        self._answered()
+        return self._zoom
+
     async def _poll_loop(self) -> None:
-        """Without fresh FreeD, ask the camera for its position over VISCA (`poll_hz` times a second)."""
+        """Without fresh FreeD, ask the camera for its position over VISCA, `poll_hz` times a second. The zoom is
+        asked only while it may be moving (a zoom command of ours not long ago) and otherwise every ZOOM_POLL_EVERY s:
+        each inquiry takes the camera tens of milliseconds, and the pan/tilt readings matter most."""
+        period = 1 / self.cfg.poll_hz
+        next_at = time.monotonic()
         while True:
-            await asyncio.sleep(1 / self.cfg.poll_hz)
-            if self.freed_age < 0.5:
+            next_at = max(next_at + period, time.monotonic())  # (a slow answer doesn't make the next ones bunch up)
+            await asyncio.sleep(max(0.0, next_at - time.monotonic()))
+            if self.freed_age < 0.5 or self.polls_paused:  # FreeD; or a calibration asks itself (one at a time)
                 continue
             try:
-                t0 = time.monotonic()
-                pan, tilt = await self.visca.pan_tilt_position()
-                zoom = await self.visca.zoom_position()
-                self._answered()
-                if self.last_freed >= t0:  # (>=: on Windows the clock moves in 15.6 ms steps)
-                    continue  # FreeD came back meanwhile: newer (and the history stays in time order)
-                # (the same frame as absolute moves, so the same signs)
-                self.history.append(Pose((t0 + time.monotonic()) / 2,
-                                         pan / self.cfg.units_per_degree * self.cfg.pan_sign,
-                                         tilt / self.cfg.tilt_units * self.cfg.tilt_sign, float(zoom)))
-                self._count("position_polls")
+                zooming = self._sent[2] or time.monotonic() - self._zoom_moved < ZOOM_SETTLE
+                if zooming or time.monotonic() - self._zoom_read >= ZOOM_POLL_EVERY:
+                    await self.read_zoom()
+                await self.read_pan_tilt()
             except (visca.ViscaError, OSError, ValueError) as e:  # (ValueError: a garbled reply)
                 self._failed(e)
             except Exception as e:  # noqa: BLE001 - never let the position loop die silently
@@ -245,6 +291,7 @@ class CameraLink:
         async with self._motion:
             self._want = self._sent = (0, 0, 0)
             self.last_motion = time.monotonic()
+            self._zoom_moved = time.monotonic()  # (the lens may move too)
             try:
                 await self.visca.command(visca.preset_recall(number))
             except BaseException:
@@ -271,11 +318,30 @@ class CameraLink:
                 self._unsure()  # the camera may still be driving: the stop goes out
                 raise
             if zoom is not None:
+                self._zoom_moved = time.monotonic()
                 try:
                     await self.visca.command(visca.zoom_direct(round(zoom)))
                 except BaseException:
                     self._unsure(zoom_only=True)  # the zoom may still be running (the pan/tilt move goes on)
                     raise
+
+    async def send_now(self, msg: bytes) -> float:
+        """Calibration: send a movement message (raw VISCA, the camera's own directions and units) at once and
+        return when it went out (time.perf_counter()). The send loop leaves the camera alone afterwards until the
+        next request(); the calibration stops the camera itself."""
+        async with self._motion:
+            self._want = self._sent = (0, 0, 0)
+            self.last_motion = time.monotonic()
+            if msg[1:4] in (b"\x01\x04\x47", b"\x01\x04\x07"):  # zoom direct / zoom
+                self._zoom_moved = time.monotonic()
+            sent = time.perf_counter()
+            try:
+                await self.visca.command(msg)
+            except BaseException:
+                self._unsure()  # the camera may be moving: the stop goes out
+                raise
+            self._answered()
+            return sent
 
     def _unsure(self, zoom_only: bool = False) -> None:
         """A movement command failed: the camera may or may not have done it, so the send loop sends the
@@ -298,6 +364,8 @@ class CameraLink:
                     if (pan_step, tilt_step) != self._sent[:2]:
                         await self._timed(self._drive_message(pan_step, tilt_step))
                     if zoom_step != self._sent[2]:
+                        if zoom_step or self._sent[2]:  # the lens moves, or coasts to a stop (not: a first stop)
+                            self._zoom_moved = time.monotonic()
                         msg = (visca.zoom_stop() if zoom_step == 0 else
                                visca.zoom_tele(abs(zoom_step) - 1) if zoom_step > 0 else visca.zoom_wide(abs(zoom_step) - 1))
                         await self._timed(msg)
@@ -326,8 +394,8 @@ class CameraLink:
     async def _timed(self, msg: bytes) -> None:
         t0 = time.perf_counter()
         await self.visca.command(msg)
-        if self.counters:
-            self.counters.observe(f"{self.name}.visca_rtt_ms", (time.perf_counter() - t0) * 1000)
+        if self.counters:  # (a P400 acknowledges a command in under a millisecond: not its position round trip)
+            self.counters.observe(f"{self.name}.visca_ack_ms", (time.perf_counter() - t0) * 1000)
         self._count("visca_commands")
         self._answered()
 

@@ -115,7 +115,8 @@ class NdiReceiver:
         "BIRDDOG-1 (CAM)") is taken only once the first search is over, so a source not announced yet gets
         its chance, and never when it splits a word: "CAM1" never takes "PC (CAM10)", however long camera 1
         takes to boot."""
-        names, self._matches = self._finder.get_source_names(), []
+        # (one source can be listed twice, announced on two network interfaces: it is still one source)
+        names, self._matches = list(dict.fromkeys(self._finder.get_source_names())), []
         if self.source_name in names:
             return self._finder.get_source(self.source_name)
         wanted = self.source_name.lower()
@@ -206,3 +207,45 @@ class NdiReceiver:
                 self.ndi_frames_dropped = int(video["frames_dropped"])
                 self.connected = bool(self._receiver.is_connected())
             time.sleep(interval)
+
+
+def frame_timing(times: list[float]) -> dict:
+    """Frame rate and arrival gaps (ms: p50, p99, max) of frames that arrived at `times` (s), and how many frames
+    a gap longer than 1.5 frames left out ("missed": each such gap counts the frames that would fit in it)."""
+    gaps = sorted(b - a for a, b in zip(times, times[1:]))
+    if not gaps:
+        return {"frames": len(times), "fps": 0.0, "interval_ms": None, "missed": 0}
+    median = gaps[len(gaps) // 2]
+    missed = sum(round(g / median) - 1 for g in gaps if median > 0 and g > 1.5 * median)
+    pick = lambda q: round(gaps[min(len(gaps) - 1, int(q * len(gaps)))] * 1000, 1)  # noqa: E731
+    return {"frames": len(times), "fps": round(len(gaps) / (times[-1] - times[0]), 2),
+            "interval_ms": {"p50": pick(0.5), "p99": pick(0.99), "max": round(gaps[-1] * 1000, 1)}, "missed": missed}
+
+
+def measure(source_name: str, low_bandwidth: bool, seconds: float = 6.0, timeout: float = 5.0) -> dict:
+    """Receive a source for `seconds` (Settings -> Cameras, Test camera): picture size, frame rate, arrival gaps
+    and the frames NDI itself reports as dropped. Raises LookupError if the source isn't found."""
+    rx = NdiReceiver(source_name, low_bandwidth=low_bandwidth)
+    try:
+        rx.start(timeout)
+        first = time.perf_counter() + timeout
+        while rx.latest() is None and time.perf_counter() < first:
+            time.sleep(0.01)
+        if rx.latest() is None:
+            raise LookupError(f"no picture from {rx.source_name} within {timeout:g} s")
+        time.sleep(0.5)  # (the first frames after connecting come unevenly: not the camera's steady rate)
+        dropped_before = rx.ndi_frames_dropped
+        times, last, size = [], None, (0, 0)
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            frame = rx.latest()
+            if frame is not None and frame.number != last:
+                last, size = frame.number, (frame.image.shape[1], frame.image.shape[0])
+                times.append(frame.measured)
+            time.sleep(0.002)
+        time.sleep(1.05)  # (NDI's own counts are read once a second)
+        return {"bandwidth": "lowest" if low_bandwidth else "highest", "source": rx.source_name,
+                "width": size[0], "height": size[1], "seconds": seconds, **frame_timing(times),
+                "ndi_dropped": max(0, rx.ndi_frames_dropped - dropped_before)}
+    finally:
+        rx.stop()

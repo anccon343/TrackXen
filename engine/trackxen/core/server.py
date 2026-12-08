@@ -26,7 +26,7 @@ from starlette.websockets import WebSocketState
 
 from trackxen.core import logview
 from trackxen.core.access import COOKIE, HEADER, LOCAL, AccessGuard
-from trackxen.core.app import App
+from trackxen.core.app import LIVE_CAMERA_FIELDS, App
 from trackxen.core.config import AppConfig, CameraConfig
 from trackxen.core.performance import PRESETS
 from trackxen.core.updates import UpdateError
@@ -36,6 +36,31 @@ OPEN_ROUTES = {"/api/access", "/api/access/login", "/api/access/logout"}  # usab
 COOKIE_AGE = 365 * 24 * 3600
 SAME_SITE = {"same-origin", "none"}  # Sec-Fetch-Site of the page's own requests, and of typed-in addresses
 SIGNED_OUT = 4000  # live connection closed after a sign-out or PIN change: the page connects again
+# what POST /api/config leaves as it is (edited live, see App.apply_config), and the command that changes it
+LIVE_SETTINGS = {"vmix": 'command {"type": "connections", "vmix": {...}}',
+                 "mixer": 'command {"type": "connections", "mixer": {...}}',
+                 "audio": 'command {"type": "audio_settings", "settings": {...}}',
+                 "detection": 'command {"type": "detection", "settings": {...}}'}
+LIVE_CAMERA_COMMANDS = {"vmix_input": 'command {"type": "vmix_input", "camera": ..., "input": ...}'}
+
+
+def not_applied(body: dict, new: AppConfig, running: AppConfig) -> list[str]:
+    """The values in a POST /api/config that differ from the running ones but are only changed live (vMix, mixer,
+    audio, detection; each running camera's vMix input, profiles, faces, loop), each with how to change it."""
+    out = [f"{key} ({how})" for key, how in LIVE_SETTINGS.items()
+           if key in body and getattr(new, key).model_dump() != getattr(running, key).model_dump()]
+    old = {c.id: c for c in running.cameras}
+    for cam in new.cameras:
+        if cam.id not in old:
+            continue
+        sent = next((c for c in body.get("cameras", []) if isinstance(c, dict) and c.get("id") == cam.id), {})
+        for field in sorted(LIVE_CAMERA_FIELDS):
+            if field in sent and getattr(cam, field) != getattr(old[cam.id], field):
+                how = LIVE_CAMERA_COMMANDS.get(field, "changed on the camera's own pages")
+                out.append(f"cameras[{cam.id}].{field} ({how})")
+    return out
+
+
 STALE_SETTINGS = "The settings were changed on another device. Reload them and try again."
 
 
@@ -215,7 +240,12 @@ def create_server(app: App, guard: AccessGuard | None = None) -> FastAPI:
         async with config_lock:
             if rev is not None and rev != getattr(app, "config_rev", 0):
                 raise HTTPException(status_code=409, detail=STALE_SETTINGS)
+            ignored = not_applied(body, cfg, app.config)
             await app.apply_config(cfg)
+        if ignored:  # (said, not silently dropped: a tool setting these must use the commands)
+            return {"ok": True, "ignored": ignored,
+                    "warning": "These are changed live, not with the settings, and were left as they are: "
+                               + "; ".join(ignored)}
         return {"ok": True}
 
     @api.get("/api/system")
@@ -267,7 +297,7 @@ def create_server(app: App, guard: AccessGuard | None = None) -> FastAPI:
         """The camera types and the settings each starts with (core/camera_models.py)."""
         from trackxen.core.camera_models import MODELS, camera_defaults
 
-        return {key: {"name": m["name"], "about": m["about"], "estimate": m["estimate"],
+        return {key: {"name": m["name"], "about": m["about"], "estimate": m["estimate"], "measured": m.get("measured", ""),
                       "defaults": camera_defaults(key)} for key, m in MODELS.items()}
 
     @api.post("/api/camera-test", dependencies=guarded)
@@ -277,6 +307,29 @@ def create_server(app: App, guard: AccessGuard | None = None) -> FastAPI:
         except ValidationError as e:
             raise refused(e) from e
         return await app.test_camera(cam)
+
+    @api.post("/api/calibrate", dependencies=guarded)
+    async def calibrate(body: dict):
+        """{"camera": "cam1", "what": "speeds" | "video_delay", "quick": false, "on_air_ok": false}: start measuring a
+        running camera (it moves). A camera on air is refused with 409 unless on_air_ok."""
+        reply = app.start_calibration(str(body.get("camera", "")), str(body.get("what", "")),
+                                      bool(body.get("quick", False)), bool(body.get("on_air_ok", False)))
+        if not reply["ok"]:
+            raise HTTPException(status_code=409 if reply.get("on_air") else 422, detail=reply["error"])
+        return reply
+
+    @api.post("/api/calibrate/stop", dependencies=guarded)
+    async def calibrate_stop(body: dict):
+        task = app._calibrations.get(str(body.get("camera", "")))
+        if task:
+            task.cancel()
+        return {"ok": True}
+
+    @api.get("/api/calibration/{camera}")
+    async def calibration(camera: str):
+        if camera not in app.sessions:
+            raise HTTPException(status_code=404, detail="unknown camera")
+        return app.sessions[camera].calibration or {}
 
     @api.get("/api/capture-devices")
     async def capture_devices():

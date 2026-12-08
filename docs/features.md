@@ -204,7 +204,14 @@ The **Loop** tab glides a camera from shot to shot, over and over, with a pause 
 
 - **Where it runs:** on one PC for all four cameras, with GPU detection on the cameras' pictures.
 - **Where the camera points:** FreeD from the camera (BirdDog P400), or position inquiries over VISCA
-  (PTZOptics, or a camera without FreeD). The areas, the composition and the smoothing all build on it.
+  (PTZOptics, or a camera without FreeD, such as a P400 on firmware 21.05.191). The areas, the composition and
+  the smoothing all build on it. Inquiries go out one at a time, 10 a second on a P400, each answer dated halfway
+  between question and answer and moved on to the moment it is used; movement commands don't wait behind them.
+- **Each camera measured:** Settings → Cameras measures a camera's own speed at every speed step (or a quick
+  check of five steps) and its video delay, moving it and putting it back. Two cameras of one type can differ
+  by more than 2x. A speed step too slow to move the camera (a P400's step 1) is never used.
+- **Fine speeds at tele:** zoomed in, a speed between two steps far apart is reached by alternating between
+  them (a few times a second), so the average speed is the one wanted.
 - **Camera types:** BirdDog P400, PTZOptics G2 20X, PTZOptics G2 12X and "Other VISCA camera". A type fills
   in the camera's control, speeds, video delay and lens. The G2 types carry a measured zoom table: the field
   of view at each zoom position, which the pixel-to-angle conversion and the framing use. Without a table a

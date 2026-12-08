@@ -1375,6 +1375,45 @@ path at 40 degrees in 8 s; arriving within 0.2 degrees; in the simulator over VI
   over after 1.5 s. TrackXen's virtual P400 answers only power and zoom: the rest were left out as meant.
   An option switches the reading off. 32 module tests.
 
+## 2026-12-08: BirdDog P400 measurements in the code
+
+From measurements on two P400s (firmware 21.05.191) with the operator's own tools:
+
+- **P400 defaults:** video delay 0.08 → **0.20 s** (205 ms median over NDI); pan/tilt speed tables of the
+  faster camera (pan 0.05 ... 30.89 °/s over 24 steps, tilt 0.08 ... 22.46 °/s over 23; the same at every
+  zoom). The type says these come from one camera and that cameras can differ by 2.5x (the other turned 0.39x as
+  fast). Units per degree (16) is still an estimate. Saved cameras keep their own values.
+- **Dead speed step:** a step under 0.2 °/s (`DEAD_STEP_SPEED`, the P400's step 1) is never chosen; the slowest
+  step that moves takes its place in the controller, the loop follower and absolute moves.
+- **VISCA timing:** with the Sony header a reply is matched to its request by sequence number (learned from the
+  camera's first numbered answer; a late answer to a timed-out inquiry is skipped), and a command goes out while
+  an inquiry is still waiting (they used to queue behind each other: at 20 Hz with two inquiries of up to 83 ms
+  the link was busy nearly all the time). `visca_rtt_ms` is now an inquiry's own round trip (it was a command's
+  ACK, 0.5 ms; that is `visca_ack_ms`). A polled position is dated halfway between question and answer. Without
+  FreeD a P400 is asked 10 times a second (back to back it answered in 83 ms, 100 ms apart in 39 ms), on a fixed
+  schedule; the zoom only while it moves and otherwise every 0.5 s. A position is moved on to now by up to 0.2 s.
+- **Calibration** (`control/calibrate.py`, Settings → Cameras): speeds per step (start pan −75° driving right,
+  tilt −10° driving up; one inquiry at a time; 3 / 2 / 1.6 s per step or 145° / 60° of travel; a line fitted
+  without the first quarter; made monotonic) or a quick check of pan 8/16/24 and tilt 8/20 that scales the
+  table. Video delay: luma differences of the picture on a 240×135 grid, six pans at step 10 in alternating
+  directions, the motor's start from a line through the readings 3 units or more from rest, the picture's from
+  the first frame over max(last 15 resting diffs) × 1.5 + 0.5; the median, refused over 50 ms spread or under
+  four good runs. Both put the camera back (raw VISCA units and zoom), turn tracking off, block moving commands,
+  refuse a camera on air unless confirmed, and end at STOP ALL. Completion messages are never waited for. In the
+  simulator: a camera 0.39x as fast found within 10 %, back within 2 units; a 0.2 s picture delay measured
+  0.17-0.25 s; over the real app and virtual NDI camera (0.2 s + NDI) 0.237 s with 20 ms spread, the quick
+  check in 20 s.
+- **FreeD warning** names the P400 firmware and that VISCA positions are 40-90 ms old. TrackXen never logs in to
+  a camera.
+- **`POST /api/config`** names what it leaves as it is (vMix, mixer, audio, detection, a camera's vMix input,
+  profiles, faces, loop) with the command that changes each, instead of a bare `ok`.
+- **Test camera on NDI:** size, frame rate, frame gaps p50/p99/max, missing and NDI-dropped frames for 6 s at
+  full and at low bandwidth; VISCA: five position inquiries 100 ms apart, median and max. An NDI source listed
+  twice (two network interfaces) is one source, not "several".
+- **Firewall:** the installer's rule covers every profile (a camera network is often "Public").
+- **Dithering at tele:** at a field of view of 6° or less, a wanted speed between two steps at least 1.3x apart
+  alternates between them (each held 0.2 s at least) so the average is right (`Motion.dither`).
+
 ## Audits
 
 - **End of Phase 2:** structure OK. Fixed: camera loops that could die silently; missing Origin check;

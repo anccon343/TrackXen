@@ -41,6 +41,13 @@ from trackxen.control.lens import Lens
 DEFAULT_PAN_SPEEDS = [0.4, 0.8, 1.3, 2.0, 2.9, 4.0, 5.4, 7.0, 9.0, 11.5, 14.4, 18.0,
                       22.0, 27.0, 33.0, 40.0, 48.0, 57.0, 67.0, 78.0, 90.0, 103.0, 117.0, 130.0]
 DEFAULT_TILT_SPEEDS = DEFAULT_PAN_SPEEDS[:23]
+# Dithering between two speed steps (Motion.dither): only zoomed in (field of view at most DITHER_HFOV degrees), only
+# between neighbouring steps at least DITHER_MIN_RATIO apart, and each step held at least DITHER_HOLD s (a few VISCA
+# commands a second; the camera's own ramp smooths the change)
+DITHER_HFOV = 6.0
+DITHER_MIN_RATIO = 1.3
+DITHER_HOLD = 0.2
+DEAD_STEP_SPEED = 0.2  # deg/s: a speed step slower than this doesn't really move the camera (see SpeedTable.slowest)
 
 # A move does not end while the person moves faster than SETTLE_SPEED x the dead zone per second, nor faster
 # than SETTLE_SPEED_MIN deg/s (above the Kalman's speed noise): otherwise the camera catches up, stops while
@@ -64,12 +71,19 @@ class SpeedTable:
     tilt: list[float] = field(default_factory=lambda: list(DEFAULT_TILT_SPEEDS))
 
     @staticmethod
+    def slowest(table: list[float]) -> int:
+        """The slowest speed step that moves the camera (1-based). A step slower than DEAD_STEP_SPEED is dead: a
+        BirdDog P400's step 1 hardly turns it (0.05 deg/s measured), so a move at it never got anywhere."""
+        return next((i + 1 for i, speed in enumerate(table) if speed >= DEAD_STEP_SPEED), 1)
+
+    @staticmethod
     def step_for(table: list[float], dps: float) -> int:
-        """Signed speed step closest to `dps` (on a log scale); 0 when slower than half of step 1."""
-        speed = abs(dps)
-        if speed < table[0] * 0.5:
+        """Signed speed step closest to `dps` (on a log scale); 0 when slower than half of the slowest step
+        that moves the camera (dead steps are never picked)."""
+        speed, first = abs(dps), SpeedTable.slowest(table) - 1
+        if speed < table[first] * 0.5:
             return 0
-        best = min(range(len(table)), key=lambda i: abs(math.log(table[i] / speed)))
+        best = min(range(first, len(table)), key=lambda i: abs(math.log(table[i] / speed)))
         return (best + 1) * (1 if dps > 0 else -1)
 
     @staticmethod
@@ -109,6 +123,9 @@ class Motion:
     jerk_time: Annotated[float, Interval(ge=0.0, le=2.0)] = 0.0
     # share of the gap between neighbouring speed steps a change must pass (0 = the nearest step)
     step_hysteresis: Annotated[float, Interval(ge=0.0, le=0.5)] = 0.25
+    # Zoomed in (field of view below DITHER_HFOV), a wanted speed between two speed steps far apart (a P400 at tele:
+    # 1.27 and 2.26 deg/s) alternates between them, so the average is the wanted speed (see Controller._dither)
+    dither: bool = True
 
 
 @dataclass
@@ -155,6 +172,8 @@ class Controller:
         self._step = [0, 0]  # the speed steps last commanded (step hysteresis)
         self._dir = [0, 0]  # the way this move has turned the camera (it doesn't turn back inside the dead zone)
         self._target_speed = [0.0, 0.0]  # the person's speed, low-passed (feed-forward)
+        self._dither_debt = [0.0, 0.0]  # degrees the dithered steps are behind (+) or ahead (-) of the wanted speed
+        self._dither_at = [float("-inf"), float("-inf")]  # when each axis last changed step while dithering
         self._last_t: float | None = None
         self._sizing = True  # zooming to the display size once after a target is locked
 
@@ -174,6 +193,7 @@ class Controller:
         self._step = [0, 0]
         self._dir = [0, 0]
         self._target_speed = [0.0, 0.0]  # (filter state: a speed from before the pause would drive the wrong way)
+        self._dither_debt = [0.0, 0.0]
         self._last_t = None
 
     def observe(self, obs: Observation, pose: Pose) -> tuple[float, float]:
@@ -217,8 +237,9 @@ class Controller:
                 if abs(inside[i] - here) > 0.02 and error[i] * (inside[i] - here) > 0:
                     past[i] = True
         tables = (self.speeds.pan, self.speeds.tilt)
-        dead = [max(f.dead_zone_x * hfov, MIN_DEAD_ZONE, tables[0][0] * SLOWEST_STEP_COAST),
-                max(f.dead_zone_y * vfov, MIN_DEAD_ZONE, tables[1][0] * SLOWEST_STEP_COAST)]
+        slowest = [SpeedTable.slowest(t) for t in tables]  # (1-based steps)
+        dead = [max(f.dead_zone_x * hfov, MIN_DEAD_ZONE, tables[0][slowest[0] - 1] * SLOWEST_STEP_COAST),
+                max(f.dead_zone_y * vfov, MIN_DEAD_ZONE, tables[1][slowest[1] - 1] * SLOWEST_STEP_COAST)]
         zoom_scale = min(1.0, max(0.08, hfov / 40.0))  # slower top speed when zoomed in...
         top = (m.max_pan, m.max_tilt)  # ...but never too slow to keep up with the person
         limits = [min(top[i], max(top[i] * zoom_scale, KEEP_UP * abs(target_speed[i]))) for i in (0, 1)]
@@ -261,11 +282,16 @@ class Controller:
                 # slowest step coasts during the video and command delays: closer than that, step 1 would
                 # overshoot a tiny dead zone (Halting Area off, tight shot) and hunt to and fro. Not while waiting
                 # for a walking person: the move goes on when they catch up, not a whole dead zone later.
-                if abs(err) <= max(dead[axis], table[0] * m.lookahead) and not past[axis]:
+                if abs(err) <= max(dead[axis], table[slowest[axis] - 1] * m.lookahead) and not past[axis]:
                     self._moving[axis] = ahead
-                else:  # outside it: the slowest step, or the camera would never get there
-                    step = 1 if (wanted if wanted else err) > 0 else -1
-            steps[axis] = self._step[axis] = _hysteresis(table, self._step[axis], step, wanted, m.step_hysteresis)
+                else:  # outside it: the slowest step that moves, or the camera would never get there
+                    step = slowest[axis] if (wanted if wanted else err) > 0 else -slowest[axis]
+            step = _hysteresis(table, self._step[axis], step, wanted, m.step_hysteresis)
+            if m.dither and hfov <= DITHER_HFOV and self._moving[axis]:
+                step = self._dither(axis, table, wanted, step, now, dt)
+            else:
+                self._dither_debt[axis] = 0.0
+            steps[axis] = self._step[axis] = step
 
         # an axis catching up blocks the zoom; one following a walker inside the dead zone doesn't, nor one only coming
         # back inside a limit (a zoom-out moves the limit inward at every tick: the zoom and the pan would take turns)
@@ -275,6 +301,33 @@ class Controller:
             "state": "moving" if any(self._moving) else "holding", "error": [round(e, 3) for e in error],
             "dead_zone": [round(d, 3) for d in dead], "velocity": [round(v, 3) for v in self._velocity],
             "target_speed": [round(v, 3) for v in target_speed], "limited": held})
+
+    def _dither(self, axis: int, table: list[float], wanted: float, step: int, now: float, dt: float) -> int:
+        """Between two speed steps far apart, alternate between them so the camera's average speed is `wanted`:
+        the degrees it falls behind (or gets ahead) add up, and the faster step takes over while it is behind. Each
+        step is held DITHER_HOLD s at least. Elsewhere `step` (from the hysteresis) as it is."""
+        speed, sign = abs(wanted), 1 if wanted > 0 else -1
+        first = SpeedTable.slowest(table) - 1
+        lower = max((i for i in range(first, len(table)) if table[i] <= speed), default=None)
+        if (lower is None or lower + 1 >= len(table) or table[lower + 1] / table[lower] < DITHER_MIN_RATIO
+                or step == 0 or step * sign < 0):
+            self._dither_debt[axis] = 0.0
+            return step
+        steps = (lower + 1, lower + 2)  # (1-based)
+        last = self._step[axis]
+        if last * sign <= 0 or abs(last) not in steps:  # coming into the band: start from the hysteresis' choice
+            self._dither_debt[axis] = 0.0
+            self._dither_at[axis] = now
+            return step if abs(step) in steps else steps[0] * sign
+        self._dither_debt[axis] += (speed - table[abs(last) - 1]) * dt
+        limit = table[lower + 1] * DITHER_HOLD  # (never owes more than one hold's worth: no long bursts)
+        self._dither_debt[axis] = max(-limit, min(limit, self._dither_debt[axis]))
+        if now - self._dither_at[axis] < DITHER_HOLD:
+            return last
+        choice = steps[1] if self._dither_debt[axis] > 0 else steps[0]
+        if choice != abs(last):
+            self._dither_at[axis] = now
+        return choice * sign
 
     def _ramp(self, axis: int, wanted: float, accel: float, dt: float) -> float:
         """The speed after `dt` on the way to `wanted`: at most `accel` deg/s^2, and with Motion.jerk_time the

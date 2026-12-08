@@ -41,8 +41,10 @@ IDLE, NO_TARGET, SEARCHING, TRACKING, ANGLE_FIXED, LOST, NO_VIDEO = (
 FIXED_EXIT_MARGIN = 0.05  # the target must leave a fixed area by this share of its size (no flapping)
 QUIET_AFTER_MOVE = 1.0  # s after our own moves before camera motion counts as someone else's
 AIR_BLEND_S = 1.0  # seconds to blend between the normal and the on-air motion
-POSE_SPEED_WINDOW = 0.15  # s of position history for the camera's speed (moving the newest position on to now)
-POSE_AHEAD_MAX = 0.1  # s: a position is moved on at most this far
+POSE_SPEED_WINDOW = 0.25  # s of position history for the camera's speed (moving the newest position on to now)
+# s: a position is moved on at most this far. Without FreeD (VISCA polled 10 times a second, each reading dated halfway
+# through a 40-90 ms inquiry) the newest one is 20-150 ms old.
+POSE_AHEAD_MAX = 0.2
 CUE_TIMEOUT = 8.0  # s an audio cue waits for its person to show up
 STILL_BEFORE_RESUME = 1.0  # s the camera must be still before tracking restarts after a manual move
 AREA_KINDS = ("priority", "fixed", "auto_select", "exclusion", "halting")
@@ -114,6 +116,9 @@ class CameraSession:
         self._background: set[asyncio.Task] = set()
         self.counts = {"targets_lost": 0, "refinds": 0, "watchdog_stops": 0, "manual_operations": 0}
         self.on_air_tally = False  # vMix says this camera's input is on Program
+        # "speeds" / "video_delay" while a calibration drives the camera (control/calibrate.py): nothing else moves it
+        self.calibrating: str | None = None
+        self.calibration: dict | None = None  # the last calibration: what, state, progress lines, result
         self.on_air_manual: bool | None = None  # the operator's switch (None: follow vMix)
         self.air = 0.0  # 0 = normal motion, 1 = on-air motion (blended)
         self.audio_follow = True  # this camera may answer microphones
@@ -307,6 +312,8 @@ class CameraSession:
     # --- operator actions ---------------------------------------------------------
 
     def set_tracking(self, on: bool, reason: str = "", start_at_initial: bool = True) -> None:
+        if on and self.calibrating:  # (an audio cue, Companion: the calibration drives the camera until it is done)
+            return
         if not on:  # off also cancels what would switch it on again or pick a target by itself
             if self.move:
                 self.move.then_track = False
@@ -446,6 +453,8 @@ class CameraSession:
         """Recall camera preset `number` (1.., like BirdUI). The preset action decides what
         tracking does: On = start tracking with its profile once there, Off = stop
         tracking, blank = like any manual operation."""
+        if self.calibrating:
+            return
         if not 1 <= number <= PRESETS:
             raise ValueError(f"preset number must be 1..{PRESETS}")
         self.manual_at, self.cue = time.monotonic(), None  # the operator framed this camera
@@ -474,12 +483,14 @@ class CameraSession:
 
     def go_to(self, view: View, reason: str) -> None:
         """Absolute move to a viewing angle at the motion profile's top speed."""
+        if self.calibrating:
+            return
         now = time.monotonic()
         self.halt()  # (a joystick move slowing down would cancel it)
         pose = self.link.pose_now()
         m = self.controller.motion  # slower while on air
-        pan_step = max(1, SpeedTable.step_for(self.cfg.pan_speeds, m.max_pan))
-        tilt_step = max(1, SpeedTable.step_for(self.cfg.tilt_speeds, m.max_tilt))
+        pan_step = max(SpeedTable.slowest(self.cfg.pan_speeds), SpeedTable.step_for(self.cfg.pan_speeds, m.max_pan))
+        tilt_step = max(SpeedTable.slowest(self.cfg.tilt_speeds), SpeedTable.step_for(self.cfg.tilt_speeds, m.max_tilt))
         duration = 4.0  # allowance for zoom and the camera's reaction
         if pose is not None:
             duration += max(abs(view.pan - pose.pan) / SpeedTable.speed_of(self.cfg.pan_speeds, pan_step),
@@ -746,8 +757,9 @@ class CameraSession:
         face, or else the person nearest the display position, becomes the target.
         """
         now = time.monotonic()
-        if self.loop:
-            self._event("audio", f"{label or f'mic {channel}'} is speaking: this camera is looping, left as it is")
+        if self.loop or self.calibrating:
+            self._event("audio", f"{label or f'mic {channel}'} is speaking: this camera is "
+                                 f"{'looping' if self.loop else 'being calibrated'}, left as it is")
             return
         self.cue = (face, label, now + CUE_TIMEOUT, channel)
         self._event("audio", f"{label or f'mic {channel}'} is speaking: framing them")
@@ -908,6 +920,8 @@ class CameraSession:
             step = 0.02 / AIR_BLEND_S
             self.air = min(goal, self.air + step) if goal > self.air else max(goal, self.air - step)
             self._apply_air()
+        if self.calibrating:  # the calibration drives the camera itself
+            return
         if self._manual_active:  # the joystick's speeds while held, a stop once the hold runs out
             self._send_manual(now, *(self._manual_want if now < self.manual_until else (0, 0, 0)))
             if now < self.manual_until or not self.shaper.idle:
@@ -948,8 +962,8 @@ class CameraSession:
 
     def _pose_for_control(self, now: float, pose: Pose) -> Pose:
         """Where the camera points at `now`: its newest position moved on with its speed over the last
-        POSE_SPEED_WINDOW s. A polled position (no FreeD) is about 50 ms old when the command is worked out,
-        which at a tight shot of a walking person is a few percent of the picture."""
+        POSE_SPEED_WINDOW s. A polled position (no FreeD) is 20-150 ms old when the command is worked out,
+        which at a tight shot of a walking person is several percent of the picture."""
         ahead = min(now - pose.t, POSE_AHEAD_MAX)
         old = self.link.pose_at(pose.t - POSE_SPEED_WINDOW) if ahead > 0 else None
         if old is None or pose.t - old.t <= 0:
@@ -1138,4 +1152,5 @@ class CameraSession:
             "air": round(self.air, 2), "audio_follow": self.audio_follow,
             "cue": {"label": self.cue[1], "channel": self.cue[3]} if self.cue else None,
             "loop": self.loop_status(time.monotonic()),
+            "calibration": self.calibration,
         }

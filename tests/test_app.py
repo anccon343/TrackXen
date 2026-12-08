@@ -974,3 +974,52 @@ def test_the_companion_status_names_each_cameras_address_and_state(tmp_path, wor
             await app.stop()
 
     asyncio.run(scenario())
+
+
+# --- calibration -------------------------------------------------------------------------------------------------
+
+
+def test_a_speed_calibration_moves_the_camera_alone_and_stop_all_ends_it(tmp_path, workers, monkeypatch):
+    from trackxen.control import calibrate
+    from trackxen.core.camera_models import P400_PAN_SPEEDS, P400_TILT_SPEEDS
+
+    monkeypatch.setattr(calibrate, "run_time", lambda step: 0.6)
+    monkeypatch.setattr(calibrate, "PAN_START", -15.0)
+    monkeypatch.setattr(calibrate, "SETTLE_GAP", 0.1)
+
+    async def scenario():
+        cam = FakeCamera(pan_table=[s * 0.5 for s in P400_PAN_SPEEDS], tilt_table=[s * 0.5 for s in P400_TILT_SPEEDS])
+        port = await cam.start(port=0)
+        app = make_app(tmp_path, AppConfig(cameras=[CameraConfig(
+            id="cam1", name="Pulpit", host="127.0.0.1", visca_port=port, freed_port=None,
+            pan_speeds=list(P400_PAN_SPEEDS), tilt_speeds=list(P400_TILT_SPEEDS))]))
+        try:
+            await app.start()
+            s = app.sessions["cam1"]
+            assert await until(lambda: s.link.visca_ok)
+            s.on_air_manual = True  # on air: refused unless the operator agreed
+            reply = app.start_calibration("cam1", "speeds", quick=True)
+            assert not reply["ok"] and reply["on_air"]
+            assert app.start_calibration("cam9", "speeds")["ok"] is False
+            assert app.start_calibration("cam1", "speeds", quick=True, on_air_ok=True)["ok"]
+            assert s.calibrating == "speeds"
+            assert not (await app.command({"type": "tracking", "camera": "cam1", "on": True}))["ok"]
+            assert (await app.command({"type": "on_air", "camera": "cam1", "on": False}))["ok"]  # (doesn't move it)
+            assert await until(lambda: s.calibration["state"] != "running", timeout=40)
+            result = s.calibration["result"]
+            assert s.calibration["state"] == "done", s.calibration
+            assert result["pan_speeds"][10] == pytest.approx(P400_PAN_SPEEDS[10] * 0.5, rel=0.1)
+            assert s.calibrating is None and not s.link.polls_paused
+            # once more, and STOP ALL in the middle: stopped where it is
+            assert app.start_calibration("cam1", "speeds")["ok"]
+            await asyncio.sleep(1.0)
+            await app.command({"type": "stop_all"})
+            assert await until(lambda: s.calibration["state"] == "stopped")
+            await asyncio.sleep(0.2)
+            assert cam.state.pan_rate == 0 and cam.state.tilt_rate == 0 and cam.state.target is None
+            assert s.calibrating is None and not s.link.polls_paused
+        finally:
+            await app.stop()
+            cam.stop()
+
+    asyncio.run(scenario())

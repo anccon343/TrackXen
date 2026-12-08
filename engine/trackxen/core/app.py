@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from trackxen.control.camera import CameraLink, CameraLinkConfig
+from trackxen.core.camera_models import MODELS
 from trackxen.core.config import AppConfig, CameraConfig, DetectionSettings, data_dir, engine_cache_dir, models_dir
 from trackxen.core.faces import FaceManager
 from trackxen.core.gpu_libs import GpuLibraries
@@ -31,10 +32,19 @@ CONTROL_HZ = 50
 RESTART_FIRST, RESTART_MAX = 2.0, 60.0  # s before a crashed vision worker restarts (doubles while it keeps crashing)
 RESTART_RESET_AFTER = 60.0  # s a worker must have run for the next crash to start from RESTART_FIRST again
 LINK_RETRY_FIRST, LINK_RETRY_MAX = 5.0, 60.0  # s between tries of a camera connection that couldn't be opened
+NDI_TEST_SECONDS = 6.0  # Test camera receives an NDI camera this long at each bandwidth
 FREED_QUIET = 1.0  # s without FreeD (on a camera set up for it) before its problem light comes on
+# (TrackXen never logs in to a camera to change this: the operator sets it up in the camera's own web page)
+FREED_MISSING = ("FreeD position data not arriving on UDP port {port}: the position is asked for over VISCA instead, "
+                 "so it is 40-90 ms old when it arrives (dated and moved on to now, but less exact). A BirdDog P400 "
+                 "needs newer firmware for FreeD (21.05.191 has no FreeD setting in its web page); with FreeD, set "
+                 "its output to this PC's IP and this port.")
 ERROR_LOG_EVERY = 10.0  # s: an error that repeats in a loop is logged at most this often
 
 
+# camera commands that don't move the camera: they still work while it is being calibrated
+WHILE_CALIBRATING = {"on_air", "audio_follow", "vmix_input", "slot_settings", "framing", "preset_link",
+                     "preset_links_reset", "save"}
 LIVE_CAMERA_FIELDS = {"slots", "active_slot", "preset_links", "faces", "vmix_input", "loop"}  # edited through commands
 
 
@@ -115,6 +125,7 @@ class App:
         self.collector.extra_problems = self._connection_problems
         self._tasks: list[asyncio.Task] = []
         self._jobs: set[asyncio.Task] = set()  # background jobs (vision worker restarts)
+        self._calibrations: dict[str, asyncio.Task] = {}  # camera -> its calibration under way
         self._config_lock = asyncio.Lock()  # one settings apply or vision worker restart at a time
         self._link_retry: dict[str, tuple[float, float, str]] = {}  # camera -> (next try, delay, error)
         # camera -> (audio_follow, on_air_manual, on_air_tally) over an apply
@@ -159,7 +170,8 @@ class App:
                 units_per_degree=cam.units_per_degree, tilt_units_per_degree=cam.tilt_units_per_degree,
                 pan_sign=cam.pan_sign, tilt_sign=cam.tilt_sign,
                 # the speed tables have one entry per VISCA speed step the camera has
-                pan_speed_max=len(cam.pan_speeds), tilt_speed_max=len(cam.tilt_speeds)),
+                pan_speed_max=len(cam.pan_speeds), tilt_speed_max=len(cam.tilt_speeds),
+                poll_hz=MODELS.get(cam.model, {}).get("poll_hz", 10.0)),
                 counters=self.counters, log=self.log)
             if cam.host:
                 await self._open_link(cam.id, link)
@@ -216,6 +228,8 @@ class App:
         if self.config_path:
             config.save(self.config_path)
         closing = [] if same_cameras else list(self.sessions.values())
+        if not same_cameras:
+            self.stop_calibrations()
         if not same_cameras:
             self._link_retry.clear()  # (a try still under way closes its connection when it ends)
         for cam in self.config.cameras:  # measured again by the new worker (a camera without video now: not at all)
@@ -311,6 +325,7 @@ class App:
             self.gpu_libs.stop()
         for task in [*self._tasks, *self._jobs]:
             task.cancel()
+        self.stop_calibrations()
         self.inputs.stop()  # first: no microphone starts a camera that is still to be closed
         await self._close_links(list(self.sessions.values()))  # (nothing else controls the cameras now)
         await self._stop_worker()
@@ -571,8 +586,7 @@ class App:
                     why = link.last_error or self._link_retry.get(cam.id, (0.0, 0.0, ""))[2]
                     out.append(Problem("error", cam.id, "camera not answering VISCA" + (f": {why}" if why else "")))
                 elif cam.freed_port and link.freed_age > FREED_QUIET:
-                    out.append(Problem("warning", cam.id, f"FreeD position data not arriving on UDP port {cam.freed_port} "
-                                                          "(the position is asked for over VISCA instead)"))
+                    out.append(Problem("warning", cam.id, FREED_MISSING.format(port=cam.freed_port)))
             vmix, mixer = self.inputs.vmix, self.inputs.mixer
             if vmix and not vmix.connected:
                 out.append(Problem("warning", "vmix", f"vMix at {vmix.host} not connected, on-air tally unknown"
@@ -672,6 +686,7 @@ class App:
         if self._config_lock.locked():  # settings being applied: cameras still to be made keep it off too
             self._stopped_in_apply = True
             self._carry = {i: (False, *on_air) for i, (_, *on_air) in self._carry.items()}
+        self.stop_calibrations()  # (each stops its camera; the stop below goes out as well)
         for s in sessions:
             s.move, s.cue, s.audio_follow = None, None, False
             try:
@@ -685,6 +700,8 @@ class App:
 
     def _camera_command(self, session: CameraSession, kind: str, cmd: dict) -> dict:
         index = int(cmd.get("index", 0))
+        if session.calibrating and kind not in WHILE_CALIBRATING and not kind.startswith("face_"):
+            return {"ok": False, "error": f"{session.cfg.name} is being calibrated: it moves by itself until it is done"}
         if kind == "on_air":  # the manual on-air switch: true, false, or null to follow vMix
             session.set_on_air(None if cmd.get("on") is None else as_bool(cmd["on"]))
             return {"ok": True}
@@ -855,7 +872,8 @@ class App:
 
     async def test_camera(self, cam: CameraConfig) -> dict:
         """Settings -> Cameras "Test camera": does it answer VISCA (and where does it point), and does its
-        network stream play (size, codec, frame rate, decode time)? Everything here is measured."""
+        network stream play (size, codec, frame rate, decode time), or its NDI video arrive steadily (size, frame
+        rate, arrival gaps p50 / p99 / max, dropped frames; at both NDI bandwidths)? Everything here is measured."""
         from trackxen.devices import visca
         from trackxen.vision.sources import StreamSource
 
@@ -864,11 +882,15 @@ class App:
             client = visca.open_client(cam.host, cam.visca_port, cam.visca_transport, timeout=1.0)
             try:
                 await client.connect()
-                t0 = time.perf_counter()
-                pan, tilt = await client.pan_tilt_position()
-                rtt = (time.perf_counter() - t0) * 1000
+                rtts = []
+                for _ in range(5):  # a position inquiry each 100 ms, as without FreeD (sooner, a P400 answers slower)
+                    pan, tilt = await client.pan_tilt_position()
+                    rtts.append(client.last_rtt * 1000)
+                    await asyncio.sleep(0.1)
                 zoom = await client.zoom_position()
-                result["visca"] = {"ok": True, "rtt_ms": round(rtt, 1), "pan": round(pan / cam.units_per_degree, 1),
+                rtt = sorted(rtts)[len(rtts) // 2]
+                result["visca"] = {"ok": True, "rtt_ms": round(rtt, 1), "rtt_max_ms": round(max(rtts), 1),
+                                   "pan": round(pan / cam.units_per_degree, 1),
                                    "tilt": round(tilt / (cam.tilt_units_per_degree or cam.units_per_degree), 1),
                                    "zoom": zoom}
             except (visca.ViscaError, OSError, ValueError) as e:
@@ -894,7 +916,101 @@ class App:
                         "damaged": src.ndi_frames_dropped}
 
             result["video"] = await asyncio.to_thread(play)
+        elif cam.video == "ndi" and cam.ndi:
+            def receive() -> dict:
+                from trackxen.devices.ndi_in import measure
+
+                try:  # both: the tracking uses one of them (NDI low bandwidth in the camera's settings)
+                    runs = [measure(cam.ndi, low, seconds=NDI_TEST_SECONDS) for low in (False, True)]
+                except (LookupError, RuntimeError, OSError) as e:
+                    return {"ok": False, "error": str(e) or type(e).__name__}
+                return {"ok": True, "ndi": runs[0]["source"], "highest": runs[0], "lowest": runs[1]}
+
+            result["video"] = await asyncio.to_thread(receive)
         return result
+
+    # --- calibration (Settings -> Cameras: Calibrate speeds, Measure video delay) ----------------------------
+
+    def start_calibration(self, camera: str, what: str, quick: bool = False, on_air_ok: bool = False) -> dict:
+        """Start measuring a running camera's speed steps ("speeds") or video delay ("video_delay") in the
+        background; progress and the result are in its status ("calibration"). The camera moves through part of its
+        range: tracking, the loop and every move command are off meanwhile. A camera on air (vMix Program, or the
+        On Air switch) is refused unless `on_air_ok` (the page asked the operator first)."""
+        s = self.sessions.get(camera)
+        if s is None:
+            return {"ok": False, "error": "Save this camera first: calibration runs on the camera as it is running"}
+        if what not in ("speeds", "video_delay"):
+            return {"ok": False, "error": f"unknown calibration: {what}"}
+        if s.calibrating:
+            return {"ok": False, "error": "this camera is already being calibrated"}
+        if not s.link.visca_ok:
+            return {"ok": False, "error": "the camera doesn't answer VISCA"}
+        if what == "video_delay" and s.cfg.video not in ("ndi", "stream"):
+            return {"ok": False, "error": "the video delay is measured on NDI or network-stream video"}
+        if s.on_air and not on_air_ok:
+            return {"ok": False, "on_air": True, "error": f"{s.cfg.name} is on air: the calibration moves it"}
+        s.set_tracking(False, "calibration")
+        if s.loop:
+            s.loop_stop("calibration")
+        s.move, s.cue = None, None
+        s.halt()
+        s.calibrating = what
+        s.calibration = {"what": what, "quick": quick, "state": "running", "lines": [], "result": None, "error": ""}
+        self._calibrations[camera] = asyncio.ensure_future(self._calibrate(s, what, quick))
+        self.log.event("calibration", f"{'quick ' if quick else ''}{what.replace('_', ' ')} calibration started"
+                                      + (" while on air" if s.on_air else ""), source=camera)
+        return {"ok": True}
+
+    def stop_calibrations(self) -> None:
+        """STOP ALL, a settings apply or closing: calibrations end at once (their cameras are stopped, not moved back)."""
+        for task in self._calibrations.values():
+            task.cancel()
+        self._calibrations.clear()
+
+    async def _calibrate(self, s: CameraSession, what: str, quick: bool) -> None:
+        from trackxen.control.calibrate import Calibration, CalibrationError, FrameWatcher
+        from trackxen.devices.visca import ViscaError
+
+        state = s.calibration
+        assert state is not None
+
+        def progress(line: str) -> None:
+            state["lines"] = [*state["lines"][-40:], line]
+
+        source = watcher = None
+        try:
+            if what == "video_delay":
+                from trackxen.vision.sources import open_source
+
+                cfg = source_config(s.cfg)
+                cfg.loop = False
+                source = open_source(cfg)
+                progress("Opening the video")
+                await asyncio.to_thread(source.start, 8.0)
+                watcher = FrameWatcher(source)
+                watcher.start()
+            async with Calibration(s.link, progress) as cal:
+                if what == "speeds":
+                    state["result"] = await cal.speeds(list(s.cfg.pan_speeds), list(s.cfg.tilt_speeds), quick)
+                else:
+                    state["result"] = await cal.video_delay(watcher)
+            state["state"] = "done"
+            self.log.event("calibration", f"{what.replace('_', ' ')} measured: {state['result']}", source=s.cfg.id)
+        except asyncio.CancelledError:
+            state["state"], state["error"] = "stopped", "stopped (the camera was stopped where it was)"
+            self.log.event("calibration", "calibration stopped", level="warning", source=s.cfg.id)
+        except (CalibrationError, ViscaError, OSError, LookupError, ValueError, RuntimeError) as e:
+            state["state"], state["error"] = "failed", str(e) or type(e).__name__
+            self.log.event("calibration", f"calibration failed: {state['error']}", level="warning", source=s.cfg.id)
+        finally:
+            if watcher:
+                watcher.stop()
+            if source:
+                await asyncio.to_thread(source.stop)
+            s.calibrating = None
+            s.controller.hold()
+            if self._calibrations.get(s.cfg.id) is asyncio.current_task():
+                del self._calibrations[s.cfg.id]
 
     def run_hardware_test(self, cameras: int, fps: float, shared_with_vmix: bool, quick: bool) -> bool:
         """Start the hardware test in the background (progress lines appear in self.hwtest)."""
